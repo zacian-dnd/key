@@ -1,6 +1,8 @@
-# KEY — a holographic command deck for Claude
+# KEY — a holographic command deck for AI crews
 
-KEY is a desktop app for **macOS and Windows** that runs the same agent engine as Claude Code (via the [Claude Agent SDK](https://platform.claude.com/docs/en/agent-sdk/overview)) and shows everything it does as a live, interactive 3D map.
+KEY is a desktop app for **macOS and Windows** that puts several AI models to work together — Claude (API key or your Pro/Max plan), OpenAI (API key or your ChatGPT plan), DeepSeek and local models — and shows everything they do as a live, interactive 3D map. It runs the same agent engines as Claude Code ([Claude Agent SDK](https://platform.claude.com/docs/en/agent-sdk/overview)) and OpenAI Codex ([Codex SDK](https://developers.openai.com/codex)), so every model can read and edit code, run commands and tests, and use MCP servers.
+
+**The crew idea:** you pick an **advisor** (say, Claude Opus) and a crew of other models, each with a note on what it's good at. The advisor plans the work and delegates each piece — with a detailed brief — to the most cost-efficient model for it (say, Haiku for Blender Python scripts). If any model runs out of usage, KEY hands its work to the next one that still has usage, with the full shared mission context, so nothing is lost in the switch.
 
 ![KEY mid-mission](docs/screenshot.png)
 
@@ -10,12 +12,13 @@ Type a task, hit **ENGAGE**, and watch:
 - **The project map** — every folder and file the agent touches becomes a node in a 3D force-directed graph. Files it *discovers* (via search) fade in dimly; files it *reads* light up cyan; files it *changes* turn orange and stay orange.
 - **Energy beams** — each tool call fires a beam from the agent to its target and data flows back when it finishes. A rotating lock-on reticle marks anything being worked on right now.
 - **Subsystems** — shell commands orbit a **SHELL** hub, web requests a **NETWORK** hub, MCP servers an **MCP** hub.
-- **Subagents** — when the agent delegates, a smaller satellite core spins off and you can watch it work in parallel.
+- **Crew & subagents** — when the advisor delegates (or an agent spawns a subagent), a satellite core labelled with the model's name spins off and you can watch it work in parallel. A **HANDOFF** alert fires when work moves to another model.
+- **CREW panel** — every model on your crew with its live state and usage left: `% left` of a Claude/ChatGPT plan window, DeepSeek balance and spend, `OUT · back in 3h` when a plan is exhausted.
 - **HUD panels** — a live activity stream, the agent's mission plan (its to-do list), telemetry (tool calls, files, tokens, cost) and a target inspector: click any node to see its full history.
 - **Authorization prompts** — before editing files or running commands (in the default mode), KEY asks you, showing the exact command or a diff.
 - **Optional voice** — KEY can read mission reports aloud.
 
-It can do everything the Claude Code agent can: read and edit code, run commands and tests, search the web, use your Claude Code settings, `CLAUDE.md` files, skills, and MCP servers.
+Every model gets the same project context: KEY keeps one **shared mission log** (every request, reply, action and handoff from every model) and briefs any model that joins from it; the advisor can read the whole log on demand. Instruction files are shared across engines too — Codex reads `CLAUDE.md`, and Claude's engine reads `AGENTS.md` (plus `GEMINI.md`, `.cursorrules` and Copilot instructions).
 
 ## Install
 
@@ -42,18 +45,23 @@ xattr -cr /Applications/KEY.app
 
 ### Set up
 
-1. On first launch, KEY asks which **AI engine** to use (change it any time under **CONFIG**):
+1. Open **CONFIG** and set up **Connections** for the providers you have (a ✓ shows which are ready):
 
-   | Engine | What you need | Cost shown as |
+   | Connection | What you need | Usage shown as |
    | --- | --- | --- |
-   | **Anthropic API key** | A key from [console.anthropic.com](https://console.anthropic.com) → API Keys | Live $ cost |
-   | **My Claude plan (Pro / Max)** | Claude Code installed and signed in (see below) | `PLAN` — counts toward your plan's limits |
-   | **DeepSeek** | A key from [platform.deepseek.com](https://platform.deepseek.com) | Billed by DeepSeek |
-   | **Local model** | A local server such as [Ollama](https://ollama.com) 0.14+, [LM Studio](https://lmstudio.ai) 0.4.1+ or llama.cpp's server | `FREE` |
+   | **Anthropic API key** | A key from [console.anthropic.com](https://console.anthropic.com) | Live $ cost |
+   | **My Claude plan (Pro / Max)** | Claude Code installed and signed in (see below) | `% left` of your plan window |
+   | **OpenAI API key** | A key from [platform.openai.com](https://platform.openai.com) | Billed by OpenAI |
+   | **My ChatGPT plan (Plus / Pro)** | Click **SIGN IN WITH CHATGPT** (OpenAI's own sign-in page) | `% left` of your plan window |
+   | **DeepSeek** | A key from [platform.deepseek.com](https://platform.deepseek.com) | Live $ spent + balance left |
+   | **Local model** | [Ollama](https://ollama.com) 0.14+, [LM Studio](https://lmstudio.ai) 0.4.1+, llama.cpp's server… | `FREE` |
 
    Keys are stored encrypted on your computer (macOS Keychain / Windows DPAPI) and only ever sent to the provider they belong to.
-2. Click the **DIR** chip above the command box to choose the project folder KEY may work in.
-3. Type a task and press **Enter**.
+2. Build your **Crew** at the top of CONFIG: add models, pick each one's provider and model, and describe what it's good at (e.g. *"Cheapest — great at Blender Python"*). Click ★ to choose the advisor/lead, use ↑↓ to set the failover order, and pick a mode:
+   - **Single model + failover** — the ★ model does the work; if it runs out, the next one takes over.
+   - **★ Advisor delegates to crew** — the ★ model plans and hands tasks to the others via KEY's `delegate` tool.
+3. Click the **DIR** chip above the command box to choose the project folder KEY may work in.
+4. Type a task and press **Enter**.
 
 Not set up yet? Click **▶ DEMO** to watch a simulated mission.
 
@@ -66,6 +74,10 @@ KEY has no Claude login screen of its own, and it never reads, stores or forward
 3. In KEY: **CONFIG → My Claude plan → CHECK SIGN-IN**. It should show e.g. `✓ Max plan · you@example.com`.
 
 Usage counts toward your plan's normal limits. (If you've made a long-lived token with `claude setup-token` and exported it as `CLAUDE_CODE_OAUTH_TOKEN`, that works too.)
+
+#### Using your ChatGPT plan
+
+KEY runs OpenAI's **Codex** engine, which signs in on OpenAI's own page: **CONFIG → Connections → My ChatGPT plan → SIGN IN WITH CHATGPT**. Codex stores the login; KEY never sees it. The Codex engine can't pause to ask permission, so instead it's sandboxed: in *Ask before acting* and *Auto-accept edits* it may only change files inside the working folder and has no network; *Plan only* is read-only; *Full autonomy* removes the sandbox.
 
 #### Using a local model
 
@@ -116,8 +128,14 @@ Open `dist/renderer/index.html?demo=1` through `npx vite preview` to work on the
 ```
 src/
   main/        Electron main process
-    agent.ts     runs tasks with the Claude Agent SDK `query()`, turns SDK
-                 messages into HUD events, bridges permission prompts
+    orchestrator.ts  the crew: picks the lead, briefs joining models from the
+                 shared mission log, runs delegations, fails over on usage limits
+    crew-mcp.ts  the advisor's tools (crew_roster, delegate, mission_log),
+                 served over MCP on 127.0.0.1 with a per-run token
+    mission.ts   shared mission log + cross-engine instruction files
+    usage.ts     plan % left (Claude, ChatGPT), DeepSeek balance, OUT marks
+    agent.ts     Claude Code engine runner (Claude Agent SDK)
+    codex.ts     OpenAI Codex engine runner (Codex SDK), ChatGPT sign-in
     env.ts       per-provider engine environment (Anthropic, Claude plan,
                  DeepSeek, local) — strips inherited credentials
     providers.ts local model detection, Claude plan sign-in check

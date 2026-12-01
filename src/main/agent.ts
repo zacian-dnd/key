@@ -1,13 +1,44 @@
 import { app } from 'electron';
-import { query, type Query, type SDKMessage, type PermissionResult, type PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
-import { activeModel, classifyTool, ROOT_AGENT, type HudEvent, type PermissionDecision, type AppSettings, type ProviderId } from '../shared/events';
+import {
+  query,
+  type McpServerConfig,
+  type PermissionResult,
+  type PermissionUpdate,
+  type Query,
+  type SDKMessage,
+  type SDKRateLimitInfo,
+} from '@anthropic-ai/claude-agent-sdk';
+import { activeModel, classifyTool, ROOT_AGENT, type AppSettings, type HudEvent, type PermissionDecision, type ProviderId } from '../shared/events';
+import { classifyFailure, type FailureKind } from '../shared/crew';
 import { buildEnv, resolveClaudeBinary, unsupportedTools } from './providers';
-import { SpendMeter } from './spend';
 
 const LOGIN_HINT =
   'KEY is set to use your Claude plan, but the Claude engine isn’t signed in. Open a terminal, run `claude`, type `/login` and sign in with your Claude account, then try again. (Need Claude Code? See code.claude.com.)';
 
 type Emit = (e: HudEvent) => void;
+
+export interface RunOptions {
+  /** Extra system instructions (crew roster, shared instruction files...). */
+  appendSystem?: string;
+  /** Extra MCP servers, e.g. KEY's crew tools for the advisor. */
+  mcpServers?: Record<string, McpServerConfig>;
+  /** Tools to allow without a permission prompt (e.g. the crew tools). */
+  allowTools?: string[];
+  /** Plan rate-limit information as the engine reports it. */
+  onRateLimit?: (info: SDKRateLimitInfo) => void;
+}
+
+export interface RunOutcome {
+  status: 'ok' | 'failed' | 'stopped';
+  failure?: FailureKind;
+  error?: string;
+  text: string;
+  costUsd: number;
+  durationMs: number;
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+}
 
 interface PendingPermission {
   resolve: (r: PermissionResult) => void;
@@ -25,8 +56,12 @@ function toolResultText(content: unknown): string {
   return '';
 }
 
+/**
+ * Runs tasks on the Claude Code engine (Agent SDK) for one crew member. Keeps
+ * that member's conversation so follow-ups resume it. Emits HUD events; the
+ * orchestrator decides what reaches the screen and when to fail over.
+ */
 export class AgentRunner {
-  private emit: Emit;
   private active: Query | null = null;
   private abort: AbortController | null = null;
   private sessionId: string | null = null;
@@ -35,12 +70,17 @@ export class AgentRunner {
   private cwd = '';
   private provider: ProviderId = 'anthropic';
   private sessionProvider: ProviderId | null = null;
-  private meter: SpendMeter;
+  private errors: string[] = [];
+  private errorCode: string | undefined;
+  private result: Omit<RunOutcome, 'status'> | null = null;
+  private stopped = false;
+  private onRateLimit?: (info: SDKRateLimitInfo) => void;
 
-  constructor(emit: Emit) {
-    this.emit = emit;
-    this.meter = new SpendMeter(emit);
-  }
+  constructor(
+    private emit: Emit,
+    /** Unique per runner; prefixes permission request ids so answers reach the right run. */
+    readonly tag: string,
+  ) {}
 
   get running(): boolean {
     return this.active !== null;
@@ -49,7 +89,10 @@ export class AgentRunner {
   newSession(): void {
     this.sessionId = null;
     this.sessionProvider = null;
-    this.meter.reset();
+  }
+
+  ownsRequest(requestId: string): boolean {
+    return this.pending.has(requestId);
   }
 
   respondPermission(requestId: string, decision: PermissionDecision): void {
@@ -69,6 +112,7 @@ export class AgentRunner {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     for (const [id, p] of this.pending) {
       p.resolve({ behavior: 'deny', message: 'Stopped by user.', interrupt: true });
       this.emit({ kind: 'permission_cancelled', requestId: id });
@@ -81,23 +125,23 @@ export class AgentRunner {
     }
   }
 
-  async run(prompt: string, settings: AppSettings): Promise<void> {
-    if (this.active) {
-      this.emit({ kind: 'error', message: 'A task is already running. Stop it first or wait for it to finish.' });
-      return;
-    }
+  async run(prompt: string, settings: AppSettings, opts: RunOptions = {}): Promise<RunOutcome> {
+    const t0 = Date.now();
+    const empty = { text: '', costUsd: 0, durationMs: 0, turns: 0, inputTokens: 0, outputTokens: 0 };
+    if (this.active) return { status: 'failed', failure: 'other', error: 'This model is already busy.', ...empty };
     this.cwd = settings.cwd;
     this.provider = settings.provider;
+    this.errors = [];
+    this.errorCode = undefined;
+    this.result = null;
+    this.stopped = false;
+    this.onRateLimit = opts.onRateLimit;
     // A conversation can't hop between providers: their transcripts aren't interchangeable.
     if (this.sessionProvider && this.sessionProvider !== settings.provider) this.sessionId = null;
     this.sessionProvider = settings.provider;
     this.abort = new AbortController();
-    const env = buildEnv(settings);
     const disallowed = unsupportedTools(settings);
-
     const bypass = settings.permissionMode === 'bypassPermissions';
-    this.emit({ kind: 'status', state: 'running' });
-    if (settings.provider === 'deepseek') await this.meter.begin(settings.deepseekKey);
 
     try {
       const q = query({
@@ -107,37 +151,38 @@ export class AgentRunner {
           model: activeModel(settings),
           permissionMode: settings.permissionMode,
           allowDangerouslySkipPermissions: bypass,
-          systemPrompt: { type: 'preset', preset: 'claude_code' },
+          systemPrompt: { type: 'preset', preset: 'claude_code', ...(opts.appendSystem ? { append: opts.appendSystem } : {}) },
           tools: { type: 'preset', preset: 'claude_code' },
           // Native builds leave the dedicated search tools off unless asked for;
           // they're read-only, and they map cleanly onto the 3D file graph.
-          allowedTools: ['Grep', 'Glob'],
+          allowedTools: ['Grep', 'Glob', ...(opts.allowTools ?? [])],
           ...(disallowed.length ? { disallowedTools: disallowed } : {}),
+          ...(opts.mcpServers ? { mcpServers: opts.mcpServers } : {}),
           settingSources: ['user', 'project', 'local'],
           abortController: this.abort,
-          env,
+          env: { ...buildEnv(settings), MCP_TOOL_TIMEOUT: String(2 * 60 * 60 * 1000) },
           pathToClaudeCodeExecutable: resolveClaudeBinary(),
           ...(this.sessionId ? { resume: this.sessionId } : {}),
-          canUseTool: (toolName, input, opts) =>
+          canUseTool: (toolName, input, o) =>
             new Promise<PermissionResult>((resolve) => {
-              const requestId = `perm-${++this.reqCounter}`;
-              this.pending.set(requestId, { resolve, suggestions: opts.suggestions, input });
-              opts.signal.addEventListener('abort', () => {
+              const requestId = `${this.tag}:perm-${++this.reqCounter}`;
+              this.pending.set(requestId, { resolve, suggestions: o.suggestions, input });
+              o.signal.addEventListener('abort', () => {
                 if (this.pending.delete(requestId)) {
                   this.emit({ kind: 'permission_cancelled', requestId });
                   resolve({ behavior: 'deny', message: 'Cancelled.' });
                 }
               });
-              const o = opts as typeof opts & { title?: string; description?: string };
+              const extra = o as typeof o & { title?: string; description?: string };
               this.emit({ kind: 'status', state: 'waiting' });
               this.emit({
                 kind: 'permission_request',
                 requestId,
                 toolName,
                 input,
-                title: o.title,
-                description: o.description,
-                canRemember: Boolean(opts.suggestions?.length),
+                title: extra.title,
+                description: extra.description,
+                canRemember: Boolean(o.suggestions?.length),
               });
             }),
           stderr: (d) => {
@@ -147,21 +192,30 @@ export class AgentRunner {
       });
       this.active = q;
       for await (const msg of q) this.handle(msg);
-      this.emit({ kind: 'status', state: 'idle' });
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
-      const message = this.provider === 'claude-plan' && /log ?in|auth|credential|401/i.test(raw) ? `${raw}\n\n${LOGIN_HINT}` : raw;
-      this.emit({ kind: 'error', message });
-      this.emit({ kind: 'status', state: 'error', note: message });
+      if (!this.stopped) this.errors.push(raw);
     } finally {
-      if (settings.provider === 'deepseek') this.meter.end();
       this.active = null;
       this.abort = null;
     }
+
+    const base = this.result ?? { ...empty, durationMs: Date.now() - t0 };
+    if (this.stopped) return { status: 'stopped', ...base };
+    const failed = this.errors.length > 0 || (this.result === null && !this.stopped);
+    if (!failed) return { status: 'ok', ...base };
+    const error = this.errors.join('\n') || 'The model stopped without an answer.';
+    const failure = classifyFailure(error, this.errorCode);
+    const withHint = this.provider === 'claude-plan' && failure === 'unavailable' ? `${error}\n\n${LOGIN_HINT}` : error;
+    return { status: 'failed', failure, error: withHint, ...base };
   }
 
   private handle(msg: SDKMessage): void {
     switch (msg.type) {
+      case 'rate_limit_event':
+        this.onRateLimit?.(msg.rate_limit_info);
+        if (msg.rate_limit_info.status === 'rejected') this.errorCode ??= 'rate_limit';
+        return;
       case 'system': {
         if (msg.subtype === 'api_retry') {
           const where = { deepseek: 'DeepSeek', local: 'the local model server' }[this.provider as string] ?? 'the API';
@@ -190,15 +244,13 @@ export class AgentRunner {
       case 'assistant': {
         const agentId = msg.parent_tool_use_id ?? ROOT_AGENT;
         if (msg.error) {
-          const hint = this.provider === 'claude-plan' && (msg.error === 'authentication_failed' || msg.error === 'oauth_org_not_allowed') ? `\n\n${LOGIN_HINT}` : '';
-          this.emit({ kind: 'error', message: `API error: ${msg.error}${hint}` });
+          this.errorCode = msg.error;
+          this.errors.push(`API error: ${msg.error}`);
         }
         for (const block of msg.message.content) {
           if (block.type === 'text' && block.text.trim()) {
             this.emit({ kind: 'text', agentId, text: block.text });
-            if (this.provider === 'claude-plan' && /not logged in|please run \/login/i.test(block.text)) {
-              this.emit({ kind: 'error', message: LOGIN_HINT });
-            }
+            if (msg.error) this.errors.push(block.text);
           } else if (block.type === 'thinking' || block.type === 'redacted_thinking') {
             this.emit({ kind: 'thinking', agentId });
           } else if (block.type === 'tool_use') {
@@ -239,19 +291,16 @@ export class AgentRunner {
       }
       case 'result': {
         const success = msg.subtype === 'success' && !msg.is_error;
-        this.emit({
-          kind: 'result',
-          success,
-          text: msg.subtype === 'success' ? msg.result : msg.errors.join('\n') || msg.subtype,
+        const text = msg.subtype === 'success' ? msg.result : msg.errors.join('\n') || msg.subtype;
+        if (!success && !this.stopped) this.errors.push(text);
+        this.result = {
+          text,
           costUsd: msg.total_cost_usd,
           durationMs: msg.duration_ms,
           turns: msg.num_turns,
-          inputTokens:
-            (msg.usage.input_tokens ?? 0) +
-            (msg.usage.cache_read_input_tokens ?? 0) +
-            (msg.usage.cache_creation_input_tokens ?? 0),
+          inputTokens: (msg.usage.input_tokens ?? 0) + (msg.usage.cache_read_input_tokens ?? 0) + (msg.usage.cache_creation_input_tokens ?? 0),
           outputTokens: msg.usage.output_tokens ?? 0,
-        });
+        };
         return;
       }
       default:

@@ -19,6 +19,10 @@ export function getApi(): KeyApi {
     permissionMode: 'default',
     cwd: '/Users/you/projects/aurora',
     voice: false,
+    crew: [{ id: 'm_lead', provider: 'anthropic', model: '', skills: 'Strong all-round coder and planner.', enabled: true }],
+    advisorId: 'm_lead',
+    crewMode: 'single',
+    failover: true,
     hasApiKey: false,
     hasOpenaiKey: false,
     hasDeepseekKey: false,
@@ -52,6 +56,7 @@ export function getApi(): KeyApi {
     checkClaudeLogin: async () => ({ signedIn: false, detail: 'Sign-in check needs the desktop app.' }),
     checkChatgptLogin: async () => ({ signedIn: false, detail: 'Sign-in check needs the desktop app.' }),
     chatgptLogin: async () => ({ signedIn: false, detail: 'Signing in needs the desktop app.' }),
+    refreshUsage: async () => {},
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);

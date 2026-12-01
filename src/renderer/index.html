@@ -54,6 +54,10 @@
 
       <aside class="panel right">
         <section>
+          <div class="panel-head"><span>CREW</span><span class="count" id="crew-mode"></span><button class="link-btn" id="btn-usage" title="Re-check usage and retry models marked out">↻ USAGE</button></div>
+          <ul id="crew" class="crew"><li class="empty">Loading crew…</li></ul>
+        </section>
+        <section>
           <div class="panel-head"><span>MISSION PLAN</span><span class="count" id="todo-count"></span></div>
           <ul id="todos" class="todos"><li class="empty">Awaiting orders.</li></ul>
         </section>
@@ -67,7 +71,7 @@
             <div class="tm"><span class="k">COMMANDS</span><span class="v" id="t-cmds">0</span></div>
             <div class="tm"><span class="k">SUBAGENTS</span><span class="v violet" id="t-agents">0</span></div>
             <div class="tm"><span class="k">TOKENS</span><span class="v" id="t-tokens">0</span></div>
-            <div class="tm"><span class="k">COST</span><span class="v green" id="t-cost">$0.00</span></div>
+            <div class="tm"><span class="k" id="t-cost-k">COST</span><span class="v green" id="t-cost">$0.00</span></div>
           </div>
           <div class="bars" id="op-bars"></div>
         </section>

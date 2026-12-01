@@ -1,4 +1,13 @@
 import { classifyTool, ROOT_AGENT, type HudEvent, type PermissionDecision, type TodoItem } from '../shared/events';
+import type { CrewMember, CrewStatus, MemberUsage } from '../shared/crew';
+
+// The demo crew: an advisor and three workers with different strengths and price points.
+const DEMO_CREW: { m: CrewMember; name: string; usage: MemberUsage }[] = [
+  { m: { id: 'd_opus', provider: 'claude-plan', model: 'claude-opus-5-5', skills: 'Planning, architecture, reviews', enabled: true }, name: 'Claude Opus 5.5 · Claude plan', usage: { leftPct: 64, window: '5h', resetsAt: Date.now() + 2.2 * 3600_000 } },
+  { m: { id: 'd_haiku', provider: 'claude-plan', model: 'claude-haiku-5-5', skills: 'Cheapest Claude: scripts, scans, bulk edits', enabled: true }, name: 'Claude Haiku 5.5 · Claude plan', usage: { leftPct: 64, window: '5h', resetsAt: Date.now() + 2.2 * 3600_000 } },
+  { m: { id: 'd_gpt', provider: 'chatgpt', model: '', skills: 'Strong coder, second opinion', enabled: true }, name: 'GPT · ChatGPT plan', usage: { leftPct: 3, window: 'weekly', resetsAt: Date.now() + 26 * 3600_000 } },
+  { m: { id: 'd_ds', provider: 'deepseek', model: 'deepseek-v4-flash', skills: 'Very cheap: tests, refactors', enabled: true }, name: 'deepseek-v4-flash · DeepSeek', usage: { balance: 4.2, spent: 0, currency: 'USD' } },
+];
 
 /**
  * A scripted session that drives the HUD with realistic events, so the
@@ -52,6 +61,38 @@ export class DemoRunner {
     this.emit({ kind: 'todos', todos: items.map(([content, status]) => ({ content, status })) });
   }
 
+  private working = new Set<string>();
+  private out = new Set<string>();
+
+  private crew(): void {
+    const members: CrewStatus[] = DEMO_CREW.map(({ m, name, usage }) => ({
+      member: m,
+      name,
+      ready: true,
+      usage: this.out.has(m.id) ? { ...usage, leftPct: 0, exhausted: true, until: usage.resetsAt, note: 'usage limit reached' } : usage,
+      role: m.id === 'd_opus' ? 'advisor' : 'member',
+      state: this.out.has(m.id) ? 'exhausted' : this.working.has(m.id) ? 'working' : 'idle',
+    }));
+    this.emit({ kind: 'crew', members, activeId: 'd_opus', mode: 'advisor' });
+  }
+
+  /** Start a delegation: a satellite core for the worker. */
+  private delegateTo(memberId: string, title: string, task: string): string {
+    const w = DEMO_CREW.find((c) => c.m.id === memberId)!;
+    const id = `demo_dlg_${++this.seq}`;
+    this.working.add(memberId);
+    this.crew();
+    this.emit({ kind: 'tool_start', id, agentId: ROOT_AGENT, name: 'Delegate', op: 'spawn', target: { kind: 'agent', key: 'agent', label: w.name, detail: task }, input: { to: w.name, task: title } });
+    this.emit({ kind: 'agent_spawn', id, parentId: ROOT_AGENT, description: `${w.name} · ${title}`, subagentType: 'CREW' });
+    return id;
+  }
+
+  private finishDelegation(id: string, memberId: string, summary: string, isError = false): void {
+    this.working.delete(memberId);
+    this.crew();
+    this.emit({ kind: 'tool_end', id, isError, summary });
+  }
+
   private p(rel: string): string {
     return `${this.cwd}/${rel}`;
   }
@@ -64,6 +105,9 @@ export class DemoRunner {
     try {
       this.emit({ kind: 'status', state: 'running' });
       this.emit({ kind: 'session', sessionId: 'demo', model: 'claude-opus-5-5', cwd: this.cwd, tools: [], permissionMode: 'default' });
+      this.working = new Set(['d_opus']);
+      this.out = new Set();
+      this.crew();
       await s(500);
       this.emit({ kind: 'thinking', agentId: ROOT_AGENT });
       await s(900);
@@ -91,10 +135,8 @@ export class DemoRunner {
       plan[0][1] = 'completed';
       plan[1][1] = 'in_progress';
       this.todos(plan);
-      this.say('Dispatching a scout to trace every place the theme is consumed while I study the tokens.');
-      const scout = `demo_${++this.seq}`;
-      this.emit({ kind: 'tool_start', id: scout, agentId: ROOT_AGENT, name: 'Agent', op: 'spawn', target: { kind: 'agent', key: 'agent', label: 'Trace theme usage' }, input: { description: 'Trace theme usage', subagent_type: 'Explore', prompt: 'Find every component that reads theme tokens.' } });
-      this.emit({ kind: 'agent_spawn', id: scout, parentId: ROOT_AGENT, description: 'Trace theme usage', subagentType: 'Explore' });
+      this.say('Tracing theme usage is a bulk read-and-grep job — delegating it to Haiku, the cheapest crew member, while I study the tokens.');
+      const scout = this.delegateTo('d_haiku', 'Trace theme usage', 'Find every component that reads theme tokens and report how theming flows.');
       await s(700);
 
       const subWork = (async () => {
@@ -110,7 +152,7 @@ export class DemoRunner {
       await this.tool('Read', { file_path: this.p('src/theme/tokens.ts') }, 'export const tokens = { bg: "#fff", fg: "#111" … }', { ms: 900 });
       await this.tool('WebFetch', { url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-color-scheme', prompt: 'How to detect OS dark mode' }, 'Use window.matchMedia("(prefers-color-scheme: dark)") …', { ms: 1300 });
       await subWork;
-      this.emit({ kind: 'tool_end', id: scout, isError: false, summary: 'Theme flows through useTheme() → tokens.ts. Five consumers.' });
+      this.finishDelegation(scout, 'd_haiku', 'Theme flows through useTheme() → tokens.ts. Five consumers.');
       await s(500);
 
       plan[1][1] = 'completed';
@@ -129,6 +171,17 @@ export class DemoRunner {
       plan[3][1] = 'in_progress';
       this.todos(plan);
 
+      // Testing goes to ChatGPT — which is nearly out of weekly usage, so KEY fails over to DeepSeek.
+      this.say('Handing the test run and any fixes to GPT.');
+      const gpt = this.delegateTo('d_gpt', 'Run tests and fix failures', 'Run the test suite, fix any failures caused by the dark mode change, report back.');
+      await s(1400);
+      this.out.add('d_gpt');
+      this.finishDelegation(gpt, 'd_gpt', 'Usage limit reached', true);
+      this.emit({ kind: 'handoff', from: 'GPT · ChatGPT plan', to: 'deepseek-v4-flash · DeepSeek', reason: 'out of usage' });
+      await s(900);
+      const ds = this.delegateTo('d_ds', 'Run tests and fix failures', 'Run the test suite, fix any failures caused by the dark mode change, report back.');
+      await s(500);
+
       // permission gate on the first shell command
       this.permId = `demo-perm-${this.seq}`;
       this.emit({ kind: 'status', state: 'waiting' });
@@ -137,22 +190,27 @@ export class DemoRunner {
       if (this.stopped) throw new Error('stopped');
       this.emit({ kind: 'status', state: 'running' });
       if (decision === 'deny') {
+        this.finishDelegation(ds, 'd_ds', 'Skipped: the user declined the test run.');
         this.say('Understood — skipping the test run. The changes are in place; run `npm test` when you are ready.');
       } else {
-        await this.tool('Bash', { command: 'npm test' }, ' FAIL  tests/settings.test.tsx > renders display section\n   Expected 3 toggles, received 4\n\nTests: 1 failed, 23 passed', { ms: 1800, error: true });
-        this.say('One snapshot-style assertion counts toggles on the Settings page. Updating it for the new toggle.');
-        await this.tool('Read', { file_path: this.p('tests/settings.test.tsx') }, '…expect(toggles).toHaveLength(3)…', { ms: 500 });
-        await this.tool('Edit', { file_path: this.p('tests/settings.test.tsx'), old_string: 'toHaveLength(3)', new_string: 'toHaveLength(4)' }, 'The file has been updated.', { ms: 600 });
-        await this.tool('Bash', { command: 'npm test' }, ' ✓ 24 passed (24)\n Duration 2.31s', { ms: 1700 });
+        await this.tool('Bash', { command: 'npm test' }, ' FAIL  tests/settings.test.tsx > renders display section\n   Expected 3 toggles, received 4\n\nTests: 1 failed, 23 passed', { ms: 1800, error: true, agent: ds });
+        this.say('One assertion counts toggles on the Settings page. Updating it for the new toggle.', ds);
+        await this.tool('Read', { file_path: this.p('tests/settings.test.tsx') }, '…expect(toggles).toHaveLength(3)…', { ms: 500, agent: ds });
+        await this.tool('Edit', { file_path: this.p('tests/settings.test.tsx'), old_string: 'toHaveLength(3)', new_string: 'toHaveLength(4)' }, 'The file has been updated.', { ms: 600, agent: ds });
+        await this.tool('Bash', { command: 'npm test' }, ' ✓ 24 passed (24)\n Duration 2.31s', { ms: 1700, agent: ds });
+        DEMO_CREW[3].usage = { balance: 4.19, spent: 0.012, currency: 'USD' };
+        this.finishDelegation(ds, 'd_ds', 'Fixed the toggle-count assertion; all 24 tests pass.');
         await this.tool('Bash', { command: 'git diff --stat' }, ' 6 files changed, 58 insertions(+), 9 deletions(-)', { ms: 500 });
       }
       plan[3][1] = 'completed';
       this.todos(plan);
       await s(400);
       const text =
-        'Dark mode is live. I split the design tokens into light and dark palettes, taught useTheme() to follow the saved preference (defaulting to the system setting), and added a “Dark mode” toggle under Settings › Display. All 24 tests pass.';
+        'Dark mode is live. I split the design tokens into light and dark palettes, taught useTheme() to follow the saved preference, and added a “Dark mode” toggle under Settings › Display. Haiku traced theme usage; GPT ran out of weekly usage, so DeepSeek took over the tests and fixed the one failure for about $0.01. All 24 tests pass.';
       this.say(text);
       this.emit({ kind: 'result', success: true, text, costUsd: 0.4213, durationMs: Date.now() - t0, turns: 19, inputTokens: 184_220, outputTokens: 6_412 });
+      this.working.clear();
+      this.crew();
       this.emit({ kind: 'status', state: 'idle' });
     } catch {
       this.emit({ kind: 'status', state: 'idle', note: 'Demo stopped' });

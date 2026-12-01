@@ -633,6 +633,109 @@ code {
   padding-left: 6px;
 }
 
+/* ---------- crew ---------- */
+.crew {
+  list-style: none;
+  margin: 0;
+  padding: 0 14px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.crew-m {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  gap: 8px;
+  align-items: start;
+  padding: 6px 8px;
+  border: 1px solid var(--cyan-faint);
+  background: rgba(95, 233, 255, 0.03);
+}
+.crew-m .dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.crew-m.idle .dot {
+  background: var(--cyan);
+  box-shadow: 0 0 8px var(--cyan);
+}
+.crew-m.working {
+  border-color: var(--cyan-dim);
+  background: rgba(95, 233, 255, 0.08);
+}
+.crew-m.working .dot {
+  background: var(--green);
+  box-shadow: 0 0 10px var(--green);
+  animation: blink 0.8s infinite;
+}
+.crew-m.exhausted .dot {
+  background: var(--red);
+  box-shadow: 0 0 8px var(--red);
+}
+.crew-m.exhausted,
+.crew-m.offline {
+  opacity: 0.6;
+}
+.crew-m.lead {
+  box-shadow: inset 3px 0 0 var(--cyan);
+}
+.cm-name {
+  font-size: 13.5px;
+  color: #fff;
+  line-height: 1.2;
+}
+.cm-name .star {
+  color: var(--amber);
+}
+.cm-role {
+  font-family: var(--display);
+  font-size: 8px;
+  letter-spacing: 0.18em;
+  color: var(--muted);
+  margin-left: 4px;
+}
+.cm-usage {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+.cm-bar {
+  height: 3px;
+  background: var(--cyan-faint);
+  margin-bottom: 3px;
+  position: relative;
+}
+.cm-bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+}
+.cm-bar.low > i {
+  background: var(--amber);
+  box-shadow: 0 0 6px var(--amber);
+}
+.cm-bar.out > i {
+  background: var(--red);
+}
+.ev.handoff {
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 181, 71, 0.5);
+  background: rgba(255, 181, 71, 0.08);
+  color: #ffe2b8;
+  font-size: 13px;
+}
+.ev.handoff .who {
+  font-family: var(--display);
+  font-size: 9px;
+  letter-spacing: 0.25em;
+  color: var(--amber);
+}
+
 /* ---------- todos ---------- */
 .todos {
   list-style: none;
@@ -1091,6 +1194,102 @@ code {
 .warn-text {
   color: var(--amber);
   font-size: 12.5px;
+}
+
+/* ---------- crew editor ---------- */
+.modal.wide {
+  width: min(760px, calc(100vw - 32px));
+}
+.seg2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.seg2 button {
+  font-family: var(--display);
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  padding: 10px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--muted);
+}
+.seg2 button.on {
+  color: var(--cyan);
+  border-color: var(--cyan);
+  background: rgba(95, 233, 255, 0.1);
+  box-shadow: 0 0 16px rgba(95, 233, 255, 0.12);
+}
+.crew-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.ce-row {
+  display: grid;
+  grid-template-columns: 30px 130px 1fr 28px 26px 26px 26px;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--cyan-faint);
+  background: rgba(0, 0, 0, 0.25);
+}
+.ce-row select,
+.ce-row input[type='text'] {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 6px 8px;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid var(--line);
+  color: #fff;
+  outline: none;
+  min-width: 0;
+}
+.ce-row select option {
+  background: var(--panel-solid);
+}
+.ce-skills {
+  grid-column: 2 / 8;
+  font-family: var(--ui) !important;
+  font-size: 13.5px !important;
+}
+.ce-name {
+  grid-column: 2 / 8;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.ce-star,
+.ce-btn {
+  height: 28px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 0;
+}
+.ce-star.on {
+  color: var(--amber);
+  border-color: var(--amber);
+  text-shadow: 0 0 8px var(--amber);
+}
+.ce-btn:disabled {
+  opacity: 0.3;
+}
+.ce-on {
+  display: grid;
+  place-items: center;
+}
+.crew-foot {
+  align-items: center;
+  margin-top: 6px;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.ready-mark {
+  color: var(--green);
+  margin-left: 4px;
 }
 
 /* ---------- provider picker ---------- */

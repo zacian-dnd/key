@@ -1,6 +1,8 @@
 // Normalized events that flow from the agent backend (main process) to the HUD.
 // The demo simulator in the renderer emits the same shapes.
 
+import type { CrewMember, CrewMode, CrewStatus } from './crew.ts';
+
 export type TargetKind = 'file' | 'dir' | 'command' | 'web' | 'mcp' | 'agent' | 'other';
 
 export type ToolOp = 'read' | 'write' | 'search' | 'exec' | 'fetch' | 'plan' | 'spawn' | 'other';
@@ -64,7 +66,11 @@ export type HudEvent =
   /** A non-fatal engine message (reconnecting, fallbacks...). */
   | { kind: 'notice'; message: string }
   /** OpenAI's sign-in page, in case Codex couldn't open the browser itself. */
-  | { kind: 'login_url'; url: string };
+  | { kind: 'login_url'; url: string }
+  /** Who is on the crew, who's working, and how much usage each has left. */
+  | { kind: 'crew'; members: CrewStatus[]; activeId: string | null; mode: CrewMode }
+  /** Work moved from one model to another (failover). */
+  | { kind: 'handoff'; from: string; to: string; reason: string };
 
 export type PermissionDecision = 'allow' | 'allow_always' | 'deny';
 
@@ -121,6 +127,13 @@ export interface AppSettings {
   permissionMode: PermissionModeChoice;
   cwd: string;
   voice: boolean;
+  /** The models KEY can use, in failover order. */
+  crew: CrewMember[];
+  /** The member that leads (and, in advisor mode, delegates). */
+  advisorId: string | null;
+  crewMode: CrewMode;
+  /** Hand work to the next member when one runs out of usage or is unreachable. */
+  failover: boolean;
 }
 
 export type SecretField = 'apiKey' | 'openaiKey' | 'deepseekKey' | 'localToken';
@@ -205,6 +218,8 @@ export interface KeyApi {
   checkChatgptLogin(): Promise<ClaudeLoginStatus>;
   /** Run Codex's own `codex login`, which opens OpenAI's sign-in page in the browser. */
   chatgptLogin(): Promise<ClaudeLoginStatus>;
+  /** Re-read plan usage / balances for every crew member (emits a 'crew' event). */
+  refreshUsage(): Promise<void>;
   onEvent(cb: (e: HudEvent) => void): () => void;
   platform: string;
 }
@@ -366,6 +381,10 @@ export function classifyTool(
     case 'TodoWrite':
       return { op: 'plan', target: { kind: 'other', key: 'plan', label: 'plan', detail: 'Updated task list' } };
     default:
+      if (name.startsWith('mcp__key_crew__')) {
+        // KEY's own crew tools: the delegation itself is drawn as a satellite core.
+        return { op: 'plan', target: { kind: 'other', key: 'plan', label: name.slice('mcp__key_crew__'.length), detail: clip(JSON.stringify(input), 200) } };
+      }
       if (name.startsWith('mcp__')) {
         const [, server = 'mcp', tool = ''] = name.split('__');
         return { op: 'other', target: { kind: 'mcp', key: 'mcp:' + server, label: server, detail: tool } };

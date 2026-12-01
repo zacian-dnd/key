@@ -18,6 +18,7 @@ import {
   type TodoItem,
   type ToolOp,
 } from '../shared/events';
+import { usageText, type CrewStatus } from '../shared/crew';
 import { getApi } from './api';
 import { DemoRunner } from './demo';
 import { esc, fmtDuration, fmtTokens, inputSummary, md, plain } from './hud/format';
@@ -68,9 +69,25 @@ function respond(id: string, d: PermissionDecision): void {
   else void api.respondPermission(id, d);
 }
 
-function providerInfo(): ProviderInfo {
-  return PROVIDERS.find((p) => p.id === (settings?.provider ?? 'anthropic')) ?? PROVIDERS[0];
+/** The crew member leading now (or who will lead next). */
+function leadStatus(): CrewStatus | undefined {
+  const usable = (m: CrewStatus) => m.member.enabled && m.state !== 'exhausted' && m.state !== 'offline';
+  const adv = crewMembers.find((m) => m.role === 'advisor');
+  return (
+    crewMembers.find((m) => m.member.id === crewActive) ??
+    (adv && usable(adv) ? adv : undefined) ??
+    crewMembers.find(usable) ??
+    adv ??
+    crewMembers[0]
+  );
 }
+function providerInfo(): ProviderInfo {
+  const p = leadStatus()?.member.provider ?? settings?.provider ?? 'anthropic';
+  return PROVIDERS.find((x) => x.id === p) ?? PROVIDERS[0];
+}
+let crewMembers: CrewStatus[] = [];
+let crewActive: string | null = null;
+let crewMode: 'single' | 'advisor' = 'single';
 let spendCurrency = 'USD';
 let spendKnown = false;
 let spendBalance: number | undefined;
@@ -145,9 +162,23 @@ function updateTelemetry(): void {
   $('t-agents').textContent = String(opCounts.spawn ?? 0);
   $('t-tokens').textContent = fmtTokens(totals.inTok + totals.outTok);
   const billing = mode === 'demo' ? 'api' : providerInfo().billing;
-  $('t-cost').textContent = billing === 'external' || (billing === 'metered' && !spendKnown) ? '—' : costText(totals.cost, billing);
+  const lead = leadStatus();
+  const planLeft = billing === 'plan' ? lead?.usage.leftPct : undefined;
+  $('t-cost-k').textContent = billing === 'plan' ? 'PLAN LEFT' : billing === 'free' ? 'COST' : 'COST';
+  $('t-cost').textContent =
+    billing === 'plan'
+      ? planLeft !== undefined
+        ? `${Math.round(planLeft)}%`
+        : '—'
+      : billing === 'external' || (billing === 'metered' && !spendKnown)
+        ? '—'
+        : costText(totals.cost, billing);
   $('t-cost').title =
-    billing === 'external'
+    billing === 'plan'
+      ? lead
+        ? usageText(lead.member.provider, lead.usage)
+        : ''
+      : billing === 'external'
       ? 'Usage is billed by the provider'
       : billing === 'metered' && !spendKnown
         ? 'Live cost unavailable (couldn’t read your DeepSeek balance)'
@@ -229,6 +260,48 @@ $('btn-unlock').addEventListener('click', () => {
 function refreshInspectorFor(n: GNode): void {
   if (graph.selected === n) renderInspector(n);
 }
+
+// ------------------------------------------------------------------ crew panel
+
+function renderCrew(): void {
+  $('crew-mode').textContent = crewMode === 'advisor' ? 'ADVISOR MODE' : 'SINGLE + FAILOVER';
+  const list = $('crew');
+  if (!crewMembers.length) {
+    list.innerHTML = '<li class="empty">No models yet — add some in CONFIG.</li>';
+    return;
+  }
+  const lead = leadStatus();
+  list.innerHTML = crewMembers
+    .filter((c) => c.member.enabled)
+    .map((c) => {
+      const u = c.usage;
+      const pct = u.leftPct;
+      const bar =
+        pct !== undefined
+          ? `<div class="cm-bar ${c.state === 'exhausted' ? 'out' : pct < 20 ? 'low' : ''}"><i style="width:${Math.max(2, pct)}%"></i></div>`
+          : '';
+      const text = c.ready ? usageText(c.member.provider, u) : 'not set up';
+      const role = c.role === 'advisor' ? (crewMode === 'advisor' ? 'ADVISOR' : 'LEAD') : '';
+      return `<li class="crew-m ${c.state}${c === lead && running ? ' lead' : ''}" title="${esc(c.member.skills)}">
+        <span class="dot"></span>
+        <div><div class="cm-name">${c.role === 'advisor' ? '<span class="star">★</span> ' : ''}${esc(c.name)}${role ? `<span class="cm-role">${role}</span>` : ''}</div>
+        <div class="cm-usage">${bar}${esc(text)}</div></div></li>`;
+    })
+    .join('');
+  // The main core wears the name of whoever leads.
+  const name = mode === 'live' ? (lead?.name ?? 'KEY').toUpperCase() : 'KEY';
+  agentNames.set(ROOT_AGENT, name);
+  if (graph.root.labelEl.textContent !== name) graph.root.labelEl.textContent = name;
+  if (lead && mode === 'live') {
+    $('meta-engine').textContent = PROVIDERS.find((p) => p.id === lead.member.provider)?.short ?? '';
+    $('meta-model').textContent = lead.name.split(' · ')[0];
+  }
+}
+
+$('btn-usage').addEventListener('click', () => {
+  $('crew').insertAdjacentHTML('afterbegin', '<li class="empty">Re-checking usage…</li>');
+  void api.refreshUsage();
+});
 
 // ------------------------------------------------------------------ voice
 
@@ -393,8 +466,8 @@ function handle(e: HudEvent): void {
       return;
     }
     case 'agent_spawn': {
-      const label = (e.subagentType ? e.subagentType + ' · ' : '') + e.description;
-      agentNames.set(e.id, label.toUpperCase().slice(0, 34));
+      const label = e.subagentType === 'CREW' ? e.description : (e.subagentType ? e.subagentType + ' · ' : '') + e.description;
+      agentNames.set(e.id, label.toUpperCase().slice(0, e.subagentType === 'CREW' ? 48 : 34));
       const parent = graph.ensureAgent(e.parentId, e.parentId === ROOT_AGENT ? null : ROOT_AGENT, agentLabel(e.parentId));
       const core = graph.ensureAgent(e.id, e.parentId, agentNames.get(e.id)!);
       core.core?.setState('running');
@@ -442,6 +515,21 @@ function handle(e: HudEvent): void {
     case 'permission_cancelled':
       prompter.cancel(e.requestId);
       return;
+    case 'crew': {
+      crewMembers = e.members;
+      crewActive = e.activeId;
+      crewMode = e.mode;
+      renderCrew();
+      updateTelemetry();
+      return;
+    }
+    case 'handoff': {
+      addFeed(feedEl('handoff', `<div class="who">HANDOFF</div>${esc(e.from)} is ${esc(e.reason)} → <strong>${esc(e.to)}</strong> takes over with the full mission context.`));
+      graph.shock(graph.root, 0xffb547, 7);
+      graph.root.core?.kick(1.2);
+      sfx.alert();
+      return;
+    }
     case 'notice':
       addFeed(feedEl('think', esc(e.message.toUpperCase().slice(0, 140))));
       return;
@@ -474,14 +562,16 @@ function autosize(): void {
 promptEl.addEventListener('input', autosize);
 
 function needsKey(): boolean {
-  return api.platform !== 'browser' && !!settings && !providerReady(settings).ok;
+  if (api.platform === 'browser' || !settings) return false;
+  if (crewMembers.length) return !crewMembers.some((c) => c.member.enabled && c.ready);
+  return !providerReady(settings).ok;
 }
 
 function submit(): void {
   const text = promptEl.value.trim();
   if (!text || running) return;
   if (needsKey()) {
-    addFeed(feedEl('err', esc(providerReady(settings!).reason ?? 'Finish setting up the AI engine.')));
+    addFeed(feedEl('err', 'No crew member is set up yet. Open CONFIG, connect a provider and add a model to your crew.'));
     showSettings(false);
     return;
   }
@@ -502,7 +592,10 @@ function startDemo(): void {
   const text = 'Add a dark mode toggle to the settings page and make sure the tests pass.';
   addFeed(feedEl('user', `<div class="who">OPERATOR · DEMO</div>${esc(text)}`));
   sfx.engage();
-  void demo.run(text);
+  // Afterwards, put the real crew back in the CREW panel.
+  void demo.run(text).then(() => {
+    if (api.platform !== 'browser') void api.refreshUsage();
+  });
 }
 
 function stop(): void {
@@ -518,6 +611,7 @@ function resetMap(): void {
   tools.clear();
   agentNames.clear();
   agentNames.set(ROOT_AGENT, 'KEY');
+  if (crewMembers.length) renderCrew();
   for (const k of Object.keys(opCounts)) delete opCounts[k];
   totals = { cost: 0, inTok: 0, outTok: 0, tools: 0 };
   spendKnown = false;

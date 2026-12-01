@@ -8,11 +8,13 @@ import {
   type ProviderId,
   type PublicSettings,
 } from '../../shared/events';
+import { defaultSkills, memberName, memberReady, newMemberId, type CrewMember } from '../../shared/crew';
 import { esc, inputSummary } from './format';
 
 const root = () => document.getElementById('modal-root')!;
 
 function open(html: string, cls = ''): { el: HTMLDivElement; close: () => void } {
+  // (cls may include 'wide' for the settings screen)
   const back = document.createElement('div');
   back.className = 'modal-backdrop';
   back.innerHTML = `<div class="modal ${cls}">${html}</div>`;
@@ -161,11 +163,29 @@ export function openSettings(
     }</p>
 
     <div class="field">
-      <label>AI ENGINE</label>
+      <label>CREW <span class="opt">· the models KEY can use · top = first choice and failover order</span></label>
+      <div class="seg2" id="f-crew-mode">
+        <button type="button" data-mode="single">SINGLE MODEL + FAILOVER</button>
+        <button type="button" data-mode="advisor">★ ADVISOR DELEGATES TO CREW</button>
+      </div>
+      <span class="hint" id="f-crew-help"></span>
+      <div id="f-crew" class="crew-edit"></div>
+      <div class="row crew-foot">
+        <button type="button" class="btn small" id="f-add">+ ADD MODEL</button>
+        <label class="check"><input type="checkbox" id="f-failover" ${s.failover ? 'checked' : ''}/> When a model runs out of usage, hand its work to the next one</label>
+      </div>
+      <datalist id="dl-claude">${MODELS.map((m) => `<option value="${m.id}">${m.label}</option>`).join('')}</datalist>
+      <datalist id="dl-deepseek">${DEEPSEEK_MODELS.map((m) => `<option value="${m}">`).join('')}</datalist>
+      <datalist id="dl-local"></datalist>
+      <datalist id="dl-openai"></datalist>
+    </div>
+
+    <div class="field">
+      <label>CONNECTIONS <span class="opt">· sign in or add keys · ✓ = ready</span></label>
       <div class="seg" id="f-provider">
         ${PROVIDERS.map(
           (p) => `<button type="button" class="seg-btn ${p.id === s.provider ? 'on' : ''}" data-p="${p.id}">
-            <span class="seg-title">${esc(p.label)}</span><span class="seg-sub">${esc(PROVIDER_BLURB[p.id])}</span></button>`,
+            <span class="seg-title">${esc(p.label)} <span class="ready-mark" data-ready="${p.id}"></span></span><span class="seg-sub">${esc(PROVIDER_BLURB[p.id])}</span></button>`,
         ).join('')}
       </div>
     </div>
@@ -196,7 +216,7 @@ export function openSettings(
 
     <section data-for="anthropic claude-plan">
       <div class="field">
-        <label for="f-model">CLAUDE MODEL</label>
+        <label for="f-model">DEFAULT CLAUDE MODEL <span class="opt">(for crew members without one)</span></label>
         <select id="f-model">${claudeModelOptions}</select>
       </div>
     </section>
@@ -225,7 +245,7 @@ export function openSettings(
 
     <section data-for="openai chatgpt">
       <div class="field">
-        <label for="f-oa-model">MODEL <span class="opt">(optional)</span></label>
+        <label for="f-oa-model">DEFAULT CODEX MODEL <span class="opt">(optional)</span></label>
         <input id="f-oa-model" type="text" value="${esc(s.openaiModel)}" spellcheck="false" placeholder="Leave blank for Codex’s default model" />
         <span class="hint warn-text">The Codex engine can’t pause to ask permission. Instead it’s sandboxed: <em>Ask before acting</em> and <em>Auto-accept edits</em> let it change files only inside the working folder, with no network; <em>Plan only</em> is read-only; <em>Full autonomy</em> removes the sandbox.</span>
       </div>
@@ -295,10 +315,96 @@ export function openSettings(
       ${opts.onDemo ? '<button class="btn" id="f-demo">▶ WATCH DEMO</button>' : ''}
       ${opts.welcome ? '' : '<button class="btn" id="f-cancel">CANCEL</button>'}
       <button class="btn primary" id="f-save">SAVE</button>
-    </div>`);
+    </div>`, 'wide');
 
   const $ = <T extends HTMLElement>(id: string) => el.querySelector('#' + id) as T;
   let provider: ProviderId = s.provider;
+
+  // ---------------- crew editor
+  let crew: CrewMember[] = s.crew.map((m) => ({ ...m }));
+  let advisorId = s.advisorId ?? crew[0]?.id ?? null;
+  let crewMode = s.crewMode;
+  const providerOptions = (sel: ProviderId) =>
+    PROVIDERS.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.short)}</option>`).join('');
+  const listFor = (p: ProviderId) => (p === 'anthropic' || p === 'claude-plan' ? 'dl-claude' : p === 'deepseek' ? 'dl-deepseek' : p === 'local' ? 'dl-local' : 'dl-openai');
+  const placeholderFor = (p: ProviderId) =>
+    p === 'openai' || p === 'chatgpt' ? 'Codex default' : p === 'local' ? s.localModel || 'model name' : p === 'deepseek' ? s.deepseekModel : s.model;
+  const renderCrewHelp = () => {
+    el.querySelectorAll<HTMLButtonElement>('#f-crew-mode button').forEach((b) => b.classList.toggle('on', b.dataset.mode === crewMode));
+    $('f-crew-help').textContent =
+      crewMode === 'advisor'
+        ? 'The ★ advisor plans the work and delegates tasks to the best-value crew member, writing each one a detailed brief. Describe what each model is good at so it can choose.'
+        : 'The ★ model does the work. If it runs out of usage, the next model down takes over with the full mission context.';
+  };
+  const renderCrew = () => {
+    const pub = { ...s, provider } as PublicSettings;
+    $('f-crew').innerHTML = crew
+      .map(
+        (m, i) => `<div class="ce-row" data-i="${i}">
+          <button type="button" class="ce-star ${m.id === advisorId ? 'on' : ''}" title="${crewMode === 'advisor' ? 'Make advisor' : 'Make first choice'}">★</button>
+          <select class="ce-provider">${providerOptions(m.provider)}</select>
+          <input class="ce-model" type="text" list="${listFor(m.provider)}" value="${esc(m.model)}" placeholder="${esc(placeholderFor(m.provider))}" spellcheck="false" />
+          <label class="ce-on" title="Use this model"><input type="checkbox" ${m.enabled ? 'checked' : ''}/></label>
+          <button type="button" class="ce-btn ce-up" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button type="button" class="ce-btn ce-down" title="Move down" ${i === crew.length - 1 ? 'disabled' : ''}>↓</button>
+          <button type="button" class="ce-btn ce-del" title="Remove" ${crew.length < 2 ? 'disabled' : ''}>✕</button>
+          <input class="ce-skills" type="text" value="${esc(m.skills)}" placeholder="What is it good at? e.g. cheapest, great at Blender Python" spellcheck="false" />
+          <span class="ce-name">${esc(memberName(s, m))}${memberReady(pub, m) ? '' : ' · <span class="warn-text">connect this provider below</span>'}</span>
+        </div>`,
+      )
+      .join('');
+    el.querySelectorAll<HTMLDivElement>('.ce-row').forEach((row) => {
+      const i = Number(row.dataset.i);
+      const m = crew[i];
+      row.querySelector('.ce-star')!.addEventListener('click', () => {
+        advisorId = m.id;
+        renderCrew();
+      });
+      row.querySelector<HTMLSelectElement>('.ce-provider')!.addEventListener('change', (e) => {
+        m.provider = (e.target as HTMLSelectElement).value as ProviderId;
+        m.model = '';
+        if (!m.skills || m.skills === defaultSkills(m.provider)) m.skills = defaultSkills(m.provider);
+        renderCrew();
+      });
+      row.querySelector<HTMLInputElement>('.ce-model')!.addEventListener('change', (e) => {
+        m.model = (e.target as HTMLInputElement).value.trim();
+        renderCrew();
+      });
+      row.querySelector<HTMLInputElement>('.ce-skills')!.addEventListener('input', (e) => (m.skills = (e.target as HTMLInputElement).value));
+      row.querySelector<HTMLInputElement>('.ce-on input')!.addEventListener('change', (e) => (m.enabled = (e.target as HTMLInputElement).checked));
+      row.querySelector('.ce-up')!.addEventListener('click', () => {
+        [crew[i - 1], crew[i]] = [crew[i], crew[i - 1]];
+        renderCrew();
+      });
+      row.querySelector('.ce-down')!.addEventListener('click', () => {
+        [crew[i + 1], crew[i]] = [crew[i], crew[i + 1]];
+        renderCrew();
+      });
+      row.querySelector('.ce-del')!.addEventListener('click', () => {
+        crew.splice(i, 1);
+        if (!crew.some((x) => x.id === advisorId)) advisorId = crew[0]?.id ?? null;
+        renderCrew();
+      });
+    });
+    el.querySelectorAll<HTMLSpanElement>('[data-ready]').forEach((sp) => {
+      sp.textContent = providerReadyMark(sp.dataset.ready as ProviderId) ? '✓' : '';
+    });
+  };
+  const providerReadyMark = (p: ProviderId) => memberReady({ ...s } as PublicSettings, { id: 'x', provider: p, model: p === 'local' ? s.localModel || 'x' : '', skills: '', enabled: true });
+  el.querySelectorAll<HTMLButtonElement>('#f-crew-mode button').forEach((b) =>
+    b.addEventListener('click', () => {
+      crewMode = b.dataset.mode as typeof crewMode;
+      renderCrewHelp();
+      renderCrew();
+    }),
+  );
+  $('f-add').addEventListener('click', () => {
+    const p: ProviderId = crew.length ? crew[crew.length - 1].provider : s.provider;
+    crew.push({ id: newMemberId(), provider: p, model: '', skills: defaultSkills(p), enabled: true });
+    renderCrew();
+  });
+  renderCrewHelp();
+  renderCrew();
 
   const showProvider = () => {
     el.querySelectorAll<HTMLButtonElement>('.seg-btn').forEach((b) => b.classList.toggle('on', b.dataset.p === provider));
@@ -363,6 +469,7 @@ export function openSettings(
       return;
     }
     $('f-local-models').innerHTML = r.models.map((m) => `<option value="${esc(m)}">`).join('');
+    $('dl-local').innerHTML = $('f-local-models').innerHTML;
     const input = $<HTMLInputElement>('f-local-model');
     if (!input.value && r.models[0]) input.value = r.models[0];
     status.className = 'hint ok-text';
@@ -403,6 +510,10 @@ export function openSettings(
       localModel: val('f-local-model'),
       permissionMode: mode.value as PublicSettings['permissionMode'],
       voice: $<HTMLInputElement>('f-voice').checked,
+      crew,
+      advisorId,
+      crewMode,
+      failover: $<HTMLInputElement>('f-failover').checked,
     });
     close();
     opts.onSaved(next);

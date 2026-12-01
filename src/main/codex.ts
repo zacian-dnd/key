@@ -6,6 +6,17 @@ import path from 'node:path';
 import { Codex, type Thread, type ThreadEvent, type ThreadItem, type ThreadOptions } from '@openai/codex-sdk';
 import { classifyTool, isCodexNotice, ROOT_AGENT, unwrapShell, type AppSettings, type ClaudeLoginStatus, type HudEvent } from '../shared/events';
 import { buildCodexEnv, codexLoginMethod, codexSafety, describeCodexLogin } from './env';
+import { classifyFailure } from '../shared/crew';
+import type { RunOutcome } from './agent';
+
+type CodexConfigObject = NonNullable<ConstructorParameters<typeof Codex>[0]>['config'] & object;
+
+export interface CodexRunOptions {
+  /** Extra developer instructions (crew roster, shared instruction files...). */
+  instructions?: string;
+  /** An MCP server to attach, e.g. KEY's crew tools for the advisor. */
+  mcp?: { name: string; url: string; headers: Record<string, string> };
+}
 
 type Emit = (e: HudEvent) => void;
 const require = createRequire(import.meta.url);
@@ -104,6 +115,10 @@ export class CodexRunner {
 
   constructor(private emit: Emit) {}
 
+  ownsRequest(): boolean {
+    return false; // Codex never asks for permission through the SDK
+  }
+
   newSession(): void {
     this.thread = null;
   }
@@ -112,14 +127,13 @@ export class CodexRunner {
     this.abort?.abort();
   }
 
-  async run(prompt: string, s: AppSettings): Promise<void> {
-    if (this.running) {
-      this.emit({ kind: 'error', message: 'A task is already running. Stop it first or wait for it to finish.' });
-      return;
-    }
+  async run(prompt: string, s: AppSettings, opts: CodexRunOptions = {}): Promise<RunOutcome> {
+    const t0 = Date.now();
+    const empty = { text: '', costUsd: 0, durationMs: 0, turns: 0, inputTokens: 0, outputTokens: 0 };
+    if (this.running) return { status: 'failed', failure: 'other', error: 'This model is already busy.', ...empty };
     const found = resolveCodexBinary();
     const safety = codexSafety(s.permissionMode);
-    const key = [s.provider, s.cwd, s.openaiModel, s.permissionMode].join('|');
+    const key = [s.provider, s.cwd, s.openaiModel, s.permissionMode, opts.instructions ?? '', opts.mcp?.url ?? ''].join('|');
     if (key !== this.threadKey) {
       this.thread = null;
       this.threadKey = key;
@@ -129,21 +143,37 @@ export class CodexRunner {
     this.abort = new AbortController();
     this.started.clear();
     this.thought.clear();
-    const t0 = Date.now();
     let finalText = '';
     let turns = 0;
-    let finished = false;
-    this.emit({ kind: 'status', state: 'running' });
+    let usage = { inputTokens: 0, outputTokens: 0 };
+    const errors: string[] = [];
+    let completed = false;
 
     try {
       if (!this.thread) {
+        const config: CodexConfigObject = {
+          forced_login_method: codexLoginMethod(s.provider),
+          // Codex reads AGENTS.md; fall back to CLAUDE.md so both engines share project instructions.
+          project_doc_fallback_filenames: ['CLAUDE.md'],
+        };
+        if (opts.instructions) config.developer_instructions = opts.instructions;
+        if (opts.mcp) {
+          config.mcp_servers = {
+            [opts.mcp.name]: {
+              url: opts.mcp.url,
+              http_headers: opts.mcp.headers,
+              tool_timeout_sec: 7200,
+              startup_timeout_sec: 20,
+            },
+          };
+        }
         const codex = new Codex({
           ...(found ? { codexPathOverride: found.bin } : {}),
           env: codexEnv(),
           ...(s.provider === 'openai' ? { apiKey: s.openaiKey } : {}),
-          config: { forced_login_method: codexLoginMethod(s.provider) },
+          config,
         });
-        const opts: ThreadOptions = {
+        const threadOpts: ThreadOptions = {
           ...(s.openaiModel ? { model: s.openaiModel } : {}),
           workingDirectory: s.cwd,
           skipGitRepoCheck: true,
@@ -152,52 +182,41 @@ export class CodexRunner {
           networkAccessEnabled: safety.networkAccessEnabled,
           webSearchMode: 'live',
         };
-        this.thread = codex.startThread(opts);
+        this.thread = codex.startThread(threadOpts);
       }
       const { events } = await this.thread.runStreamed(prompt, { signal: this.abort.signal });
       for await (const ev of events) {
         const r = this.handle(ev, s);
         if (r.text) finalText = r.text;
+        if (r.fatal) errors.push(r.fatal);
         if (ev.type === 'turn.started') turns++;
         if (ev.type === 'turn.completed') {
-          finished = true;
-          this.emit({
-            kind: 'result',
-            success: true,
-            text: finalText,
-            costUsd: 0,
-            durationMs: Date.now() - t0,
-            turns: Math.max(1, turns),
-            inputTokens: ev.usage.input_tokens,
-            outputTokens: ev.usage.output_tokens + (ev.usage.reasoning_output_tokens ?? 0),
-          });
+          completed = true;
+          usage = { inputTokens: ev.usage.input_tokens, outputTokens: ev.usage.output_tokens + (ev.usage.reasoning_output_tokens ?? 0) };
         }
-        if (ev.type === 'turn.failed') {
-          finished = true;
-          this.emit({ kind: 'result', success: false, text: ev.error.message, costUsd: 0, durationMs: Date.now() - t0, turns: Math.max(1, turns), inputTokens: 0, outputTokens: 0 });
-        }
+        if (ev.type === 'turn.failed') errors.push(ev.error.message);
       }
-      this.emit({ kind: 'status', state: 'idle' });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (this.abort?.signal.aborted) {
-        this.emit({ kind: 'status', state: 'idle', note: 'Stopped' });
-      } else {
-        const hint =
-          s.provider === 'chatgpt' && /login|auth|401|unauthori/i.test(msg)
-            ? '\n\nKEY is set to use your ChatGPT plan, but Codex isn’t signed in. Open CONFIG → My ChatGPT plan → SIGN IN WITH CHATGPT.'
-            : '';
-        this.emit({ kind: 'error', message: msg + hint });
-        this.emit({ kind: 'status', state: 'error', note: msg });
-      }
-      if (!finished) this.thread = null; // don't resume a broken thread
+      if (!this.abort?.signal.aborted) errors.push(err instanceof Error ? err.message : String(err));
     } finally {
-      // close any tool calls left open by an abort
+      // close any tool calls left open by an abort or failure
       for (const id of this.started) this.emit({ kind: 'tool_end', id, isError: true, summary: 'Stopped' });
       this.started.clear();
       this.running = false;
-      this.abort = null;
     }
+    const stopped = this.abort?.signal.aborted ?? false;
+    this.abort = null;
+    const base = { text: finalText, costUsd: 0, durationMs: Date.now() - t0, turns: Math.max(1, turns), ...usage };
+    if (stopped) return { status: 'stopped', ...base };
+    if (completed && !errors.length) return { status: 'ok', ...base };
+    this.thread = null; // don't resume a broken thread
+    const error = errors.join('\n') || 'Codex stopped without an answer.';
+    const failure = classifyFailure(error);
+    const hint =
+      s.provider === 'chatgpt' && failure === 'unavailable'
+        ? '\n\nKEY is set to use your ChatGPT plan, but Codex isn’t signed in. Open CONFIG → Connections → ChatGPT → SIGN IN WITH CHATGPT.'
+        : '';
+    return { status: 'failed', failure, error: error + hint, ...base };
   }
 
   private start(id: string, name: string, input: Record<string, unknown>): void {
@@ -212,7 +231,7 @@ export class CodexRunner {
     this.emit({ kind: 'tool_end', id, isError, summary: summary.length > 4000 ? summary.slice(0, 4000) + '\n…' : summary });
   }
 
-  private handle(ev: ThreadEvent, s: AppSettings): { text?: string } {
+  private handle(ev: ThreadEvent, s: AppSettings): { text?: string; fatal?: string } {
     switch (ev.type) {
       case 'thread.started':
         this.emit({
@@ -230,8 +249,11 @@ export class CodexRunner {
       case 'item.completed':
         return this.item(ev.item, ev.type === 'item.completed');
       case 'error':
-        this.emit(isCodexNotice(ev.message) ? { kind: 'notice', message: ev.message } : { kind: 'error', message: ev.message });
-        return {};
+        if (isCodexNotice(ev.message)) {
+          this.emit({ kind: 'notice', message: ev.message });
+          return {};
+        }
+        return { fatal: ev.message };
       default:
         return {};
     }
@@ -304,4 +326,52 @@ export class CodexRunner {
         return {};
     }
   }
+}
+
+/**
+ * Read the ChatGPT plan's usage windows from Codex (its app-server protocol:
+ * initialize → initialized → account/rateLimits/read). Returns the raw result,
+ * or an error message (e.g. not signed in).
+ */
+export function readChatgptRateLimits(timeoutMs = 15000): Promise<{ result?: unknown; error?: string }> {
+  const found = resolveCodexBinary();
+  if (!found) return Promise.resolve({ error: 'The Codex engine is missing from this build.' });
+  return new Promise((resolve) => {
+    const child = spawn(found.bin, ['app-server'], { env: codexEnv(), stdio: ['pipe', 'pipe', 'ignore'] });
+    let buf = '';
+    let done = false;
+    const finish = (r: { result?: unknown; error?: string }) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      child.kill();
+      resolve(r);
+    };
+    const timer = setTimeout(() => finish({ error: 'Codex did not answer in time.' }), timeoutMs);
+    const send = (o: object) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\n');
+    child.on('error', (e) => finish({ error: e.message }));
+    child.on('close', () => finish({ error: 'Codex exited before answering.' }));
+    child.stdout.on('data', (d: Buffer) => {
+      buf += d.toString();
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        let msg: { id?: number; result?: unknown; error?: { message?: string } };
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (msg.id === 1) {
+          send({ method: 'initialized' });
+          send({ id: 2, method: 'account/rateLimits/read', params: { excludeResetCreditDetails: true } });
+        } else if (msg.id === 2) {
+          finish(msg.error ? { error: msg.error.message ?? 'error' } : { result: msg.result });
+        }
+      }
+    });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'key_hud', title: 'KEY', version: app.getVersion() }, capabilities: null } });
+  });
 }

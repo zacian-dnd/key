@@ -14,6 +14,7 @@ const api: KeyApi = {
   checkClaudeLogin: () => ipcRenderer.invoke('key:checkClaudeLogin'),
   checkChatgptLogin: () => ipcRenderer.invoke('key:checkChatgptLogin'),
   chatgptLogin: () => ipcRenderer.invoke('key:chatgptLogin'),
+  refreshUsage: () => ipcRenderer.invoke('key:refreshUsage'),
   onEvent: (cb: (e: HudEvent) => void) => {
     const listener = (_e: IpcRendererEvent, ev: HudEvent) => cb(ev);
     ipcRenderer.on('key:event', listener);

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AppSettings, ProviderId, PublicSettings, SecretField } from '../shared/events';
+import { defaultSkills, sanitizeCrew } from '../shared/crew';
 
 const SECRET_FIELDS: SecretField[] = ['apiKey', 'openaiKey', 'deepseekKey', 'localToken'];
 const PROVIDER_IDS: ProviderId[] = ['anthropic', 'claude-plan', 'openai', 'chatgpt', 'deepseek', 'local'];
@@ -29,6 +30,10 @@ const DEFAULTS: Plain = {
   permissionMode: 'default',
   cwd: os.homedir(),
   voice: false,
+  crew: [],
+  advisorId: null,
+  crewMode: 'single',
+  failover: true,
 };
 
 function file(): string {
@@ -68,8 +73,17 @@ export function loadSettings(): AppSettings {
     permissionMode: st.permissionMode ?? DEFAULTS.permissionMode,
     cwd: st.cwd && fs.existsSync(st.cwd) ? st.cwd : DEFAULTS.cwd,
     voice: st.voice ?? DEFAULTS.voice,
+    crew: sanitizeCrew(st.crew, PROVIDER_IDS),
+    advisorId: typeof st.advisorId === 'string' ? st.advisorId : null,
+    crewMode: st.crewMode === 'advisor' ? 'advisor' : 'single',
+    failover: st.failover ?? DEFAULTS.failover,
     ...secrets,
   };
+  // First run on a version with crews: start with the engine that was already set up.
+  if (!cache.crew.length) {
+    cache.crew = [{ id: 'm_lead', provider: cache.provider, model: '', skills: defaultSkills(cache.provider), enabled: true }];
+  }
+  if (!cache.crew.some((m) => m.id === cache!.advisorId)) cache.advisorId = cache.crew[0].id;
   return cache;
 }
 

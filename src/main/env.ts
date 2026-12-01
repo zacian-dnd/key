@@ -181,3 +181,67 @@ export function spentBetween(start: Balance, now: Balance): number {
   if (start.currency !== now.currency) return 0;
   return Math.max(0, Math.round((start.total - now.total) * 10000) / 10000);
 }
+
+// ---------------------------------------------------------------- plan usage parsing
+
+import type { MemberUsage } from '../shared/crew.ts';
+
+type Window = { utilization?: number | null; resets_at?: string | null } | null | undefined;
+
+const WINDOW_LABEL: Record<string, string> = {
+  five_hour: '5h',
+  seven_day: 'weekly',
+  seven_day_opus: 'weekly Opus',
+  seven_day_sonnet: 'weekly Sonnet',
+  seven_day_oauth_apps: 'weekly apps',
+};
+
+/** Claude plan usage from the engine's /usage data: report the most-used window. */
+export function parseClaudeUsage(resp: { rate_limits_available?: boolean; rate_limits?: object | null } | null | undefined): MemberUsage {
+  if (!resp?.rate_limits_available || !resp.rate_limits) return { note: 'plan usage unavailable (not signed in to a plan?)' };
+  let worst: { used: number; label: string; resets?: number } | null = null;
+  for (const [k, w] of Object.entries(resp.rate_limits) as [string, Window][]) {
+    if (!w || Array.isArray(w) || typeof w.utilization !== 'number' || !(k in WINDOW_LABEL)) continue;
+    if (!worst || w.utilization > worst.used) {
+      const r = w.resets_at ? Date.parse(w.resets_at) : NaN;
+      worst = { used: w.utilization, label: WINDOW_LABEL[k], resets: Number.isFinite(r) ? r : undefined };
+    }
+  }
+  if (!worst) return { note: 'no plan limits reported' };
+  const leftPct = Math.max(0, Math.min(100, 100 - worst.used));
+  return { leftPct, window: worst.label, resetsAt: worst.resets, ...(leftPct <= 0 ? { exhausted: true, until: worst.resets, note: 'usage limit reached' } : {}) };
+}
+
+/** Claude rate-limit events: utilization may be a 0–1 fraction; resetsAt is in seconds. */
+export function parseClaudeRateLimit(info: { status?: string; utilization?: number; resetsAt?: number; rateLimitType?: string }): MemberUsage {
+  const out: MemberUsage = {};
+  const ts = (n?: number) => (n === undefined ? undefined : n < 1e12 ? n * 1000 : n);
+  if (typeof info.utilization === 'number') {
+    const used = info.utilization <= 1 ? info.utilization * 100 : info.utilization;
+    out.leftPct = Math.max(0, Math.min(100, 100 - used));
+    out.window = WINDOW_LABEL[info.rateLimitType ?? ''] ?? info.rateLimitType;
+    out.resetsAt = ts(info.resetsAt);
+  }
+  if (info.status === 'rejected') Object.assign(out, { exhausted: true, until: ts(info.resetsAt), note: 'usage limit reached', leftPct: 0 });
+  return out;
+}
+
+type CodexWindow = { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null } | null;
+
+/** ChatGPT plan usage from Codex's account/rateLimits/read. */
+export function parseCodexRateLimits(r: {
+  ordinaryUsageAllowed?: boolean | null;
+  rateLimits?: { primary: CodexWindow; secondary: CodexWindow; rateLimitReachedType?: string | null } | null;
+} | null): MemberUsage {
+  const rl = r?.rateLimits;
+  if (!rl) return { note: 'plan usage unavailable' };
+  const label = (w: NonNullable<CodexWindow>) =>
+    w.windowDurationMins === 300 ? '5h' : w.windowDurationMins === 10080 ? 'weekly' : w.windowDurationMins ? `${Math.round(w.windowDurationMins / 60)}h` : '';
+  const wins = [rl.primary, rl.secondary].filter((w): w is NonNullable<CodexWindow> => Boolean(w));
+  if (!wins.length) return { note: 'no plan limits reported' };
+  const worst = wins.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
+  const resetsAt = worst.resetsAt ? (worst.resetsAt < 1e12 ? worst.resetsAt * 1000 : worst.resetsAt) : undefined;
+  const leftPct = Math.max(0, Math.min(100, 100 - worst.usedPercent));
+  const blocked = r?.ordinaryUsageAllowed === false || Boolean(rl.rateLimitReachedType) || leftPct <= 0;
+  return { leftPct, window: label(worst), resetsAt, ...(blocked ? { exhausted: true, until: resetsAt, note: 'usage limit reached' } : {}) };
+}
