@@ -31,6 +31,8 @@ import { loadModels } from './scene/models';
 import { renderStation, type StationCtx } from './hud/station';
 import { openPhoneLink } from './hud/phone';
 import type { SeatRef } from './scene/bridge';
+import { ReplayBar, renderMissionPanel, renderShipSystems, renderTrackRecord } from './hud/missions';
+import type { MissionInfo } from '../shared/missions';
 
 // ------------------------------------------------------------------ setup
 
@@ -47,7 +49,8 @@ const sfx = new Sfx();
 const params = new URLSearchParams(location.search);
 
 let settings: PublicSettings | null = null;
-let mode: 'live' | 'demo' = 'live';
+let mode: 'live' | 'demo' | 'replay' = 'live';
+let mission: MissionInfo | null = null;
 let running = false;
 let cwd = '';
 let taskStart = 0;
@@ -157,9 +160,11 @@ function setStatus(s: UiState, note?: string): void {
   const busy = s === 'running' || s === 'waiting';
   uni.galaxy.setRunning(busy ? settings?.activeProjectId ?? null : null);
   if (busy && !running) taskStart = Date.now();
+  const changed = running !== busy;
   running = busy;
   $('btn-stop').hidden = !busy;
   $('btn-send').hidden = busy;
+  if (changed) renderMission();
 }
 
 function updateTelemetry(): void {
@@ -276,7 +281,7 @@ function refreshInspectorFor(n: Body): void {
 // ------------------------------------------------------------------ crew panel
 
 function renderCrew(): void {
-  $('crew-mode').textContent = crewMode === 'advisor' ? 'ADVISOR MODE' : 'SINGLE + FAILOVER';
+  $('crew-mode').textContent = crewMode === 'advisor' ? 'ADVISOR MODE' : crewMode === 'routed' ? '⚡ SMART ROUTING' : 'SINGLE + FAILOVER';
   const list = $('crew');
   if (!crewMembers.length) {
     list.innerHTML = '<li class="empty">No models yet — add some in CONFIG.</li>';
@@ -293,7 +298,7 @@ function renderCrew(): void {
           ? `<div class="cm-bar ${c.state === 'exhausted' ? 'out' : pct < 20 ? 'low' : ''}"><i style="width:${Math.max(2, pct)}%"></i></div>`
           : '';
       const text = c.ready ? usageText(c.member.provider, u) : 'not set up';
-      const role = c.role === 'advisor' ? (crewMode === 'advisor' ? 'ADVISOR' : 'LEAD') : '';
+      const role = c.role === 'advisor' && crewMode !== 'routed' ? (crewMode === 'advisor' ? 'ADVISOR' : 'LEAD') : '';
       return `<li class="crew-m ${c.state}${c === lead && running ? ' lead' : ''}" title="${esc(c.member.skills)}">
         <span class="dot"></span>
         <div><div class="cm-name">${c.role === 'advisor' ? '<span class="star">★</span> ' : ''}${esc(c.name)}${role ? `<span class="cm-role">${role}</span>` : ''}</div>
@@ -305,7 +310,7 @@ function renderCrew(): void {
   agentNames.set(ROOT_AGENT, name);
   if (lead) sys.leadColor.setHex(PROVIDER_COLORS[lead.member.provider] ?? 0x5fe9ff);
   const enabled = crewMembers.filter((c) => c.member.enabled).length;
-  sys.setCrewLabel(`CREW · ${enabled} ${crewMode === 'advisor' ? '· ADVISOR MODE' : ''}`.trim());
+  sys.setCrewLabel(`CREW · ${enabled} ${crewMode === 'advisor' ? '· ADVISOR MODE' : crewMode === 'routed' ? '· SMART ROUTING' : ''}`.trim());
   uni.bridge.setCrew(crewMembers, crewMode);
   if (stationRef) showStation(stationRef);
   if (lead && mode === 'live') {
@@ -342,6 +347,8 @@ function syncGalaxy(): void {
 uni.onViewChange = (v) => {
   document.querySelectorAll<HTMLButtonElement>('#nav [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   if (v !== 'bridge') hideStation();
+  else renderSystems();
+  if (v !== 'system') replay.close();
 };
 
 uni.onEnterSystem = async (id) => {
@@ -353,6 +360,7 @@ uni.onEnterSystem = async (id) => {
     }
     settings = await api.selectProject(id);
     applySettings();
+    void loadMission();
     resetMap();
     feed.innerHTML = '';
     addFeed(feedEl('think', `ENTERING ${esc(activeProject()?.name.toUpperCase() ?? 'SYSTEM')} · ${esc(activeProject()?.cwd ?? '')}`));
@@ -366,6 +374,7 @@ async function addStarSystem(): Promise<void> {
   if (!next) return;
   settings = next;
   applySettings();
+  void loadMission();
   resetMap();
   feed.innerHTML = '';
   const ap = activeProject();
@@ -413,6 +422,7 @@ function stationCtx(): StationCtx {
       uni.bridge.selected = null;
       hideStation();
     },
+    track: (el, m) => void renderTrackRecord(el, api, settings!, m),
   };
 }
 
@@ -429,6 +439,69 @@ function hideStation(): void {
 }
 
 uni.onSeat = (ref) => (ref ? showStation(ref) : hideStation());
+
+// ---- SHIP SYSTEMS (bridge) and the MISSION BRANCH panel
+function renderSystems(): void {
+  if (!settings) return;
+  renderShipSystems($('systems'), {
+    api,
+    settings,
+    save: async (patch) => {
+      if (mode === 'demo') return;
+      settings = await api.saveSettings(patch);
+      applySettings();
+    },
+    note: (t) => addFeed(feedEl('think', esc(t.toUpperCase()))),
+  });
+}
+
+function renderMission(): void {
+  if (mode === 'replay') return;
+  renderMissionPanel($('mission'), mission, {
+    api,
+    running: () => running,
+    note: (t, err) => addFeed(feedEl(err ? 'err' : 'think', esc(err ? t : t.toUpperCase()))),
+  });
+}
+
+async function loadMission(): Promise<void> {
+  mission = await api.getMission();
+  renderMission();
+}
+
+// ---- mission replay: scrub back through a recorded mission on the map
+let sfxBefore = true;
+const replay = new ReplayBar($('replay'), api, {
+  reset: () => {
+    resetMap();
+    feed.innerHTML = '';
+  },
+  apply: (e) => handle(e),
+  running: () => running,
+  onMode: (on) => {
+    if (on) {
+      mode = 'replay';
+      sfxBefore = sfx.enabled;
+      sfx.enabled = false;
+      prompter.cancelAll();
+    } else {
+      mode = 'live';
+      sfx.enabled = sfxBefore;
+      setStatus('idle');
+      addFeed(feedEl('think', 'BACK TO LIVE'));
+      void loadMission();
+    }
+    document.body.classList.toggle('replaying', on);
+    $('chip-replay').classList.toggle('on', on);
+  },
+});
+$('chip-replay').addEventListener('click', async () => {
+  if (replay.active) return replay.close();
+  if (running) return addFeed(feedEl('think', 'REPLAY IS AVAILABLE WHEN THE CREW IS IDLE'));
+  if (mode === 'demo') return;
+  uni.show('system');
+  if (!(await replay.open())) addFeed(feedEl('think', 'NO RECORDED MISSIONS IN THIS STAR SYSTEM YET'));
+});
 
 function renderBridgeHeader(): void {
   const m = settings?.crewMode ?? crewMode;
@@ -451,7 +524,7 @@ $('bridge-failover').addEventListener('change', async (e) => {
 // ------------------------------------------------------------------ voice
 
 function speak(text: string): void {
-  if (!settings?.voice || !('speechSynthesis' in window)) return;
+  if (!settings?.voice || mode === 'replay' || !('speechSynthesis' in window)) return;
   const say = plain(text).slice(0, 420);
   if (!say) return;
   speechSynthesis.cancel();
@@ -658,8 +731,10 @@ function handle(e: HudEvent): void {
       return;
     case 'project':
       void (async () => {
+        replay.close();
         settings = await api.getSettings();
         applySettings();
+        void loadMission();
         resetMap();
         feed.innerHTML = '';
         addFeed(feedEl('think', `📱 SWITCHED TO ${esc(activeProject()?.name.toUpperCase() ?? '')} FROM THE PHONE`));
@@ -673,6 +748,30 @@ function handle(e: HudEvent): void {
       if (line) line.innerHTML = `Finish signing in on OpenAI’s page in your browser… <a href="${esc(e.url)}" target="_blank" rel="noopener">Didn’t open? Click here.</a>`;
       return;
     }
+    case 'mission':
+      if (mode === 'replay' || e.projectId !== settings?.activeProjectId) return;
+      mission = e.mission;
+      renderMission();
+      return;
+    case 'review': {
+      if (e.stage === 'start') {
+        addFeed(feedEl('handoff', `<div class="who">CROSS REVIEW${e.round > 1 ? ` · ROUND ${e.round}` : ''}</div><strong>${esc(e.reviewer)}</strong> reviews ${esc(e.author)}’s changes before anything is applied.`));
+        sys.flashBody(sys.mothership, 0xb48cff);
+      } else {
+        const ok = e.approved === true;
+        addFeed(
+          feedEl(
+            ok ? 'review ok' : 'review bad',
+            `<div class="who">${ok ? '✓ REVIEW APPROVED' : e.approved === false ? '✕ CHANGES REQUESTED' : 'REVIEW'}</div><div class="txt">${md((e.findings ?? '').slice(0, 2500) || (ok ? 'No problems found.' : ''))}</div>`,
+          ),
+        );
+        if (!ok) sfx.alert();
+      }
+      return;
+    }
+    case 'routed':
+      addFeed(feedEl('handoff', `<div class="who">⚡ ROUTED · ${esc(e.category.toUpperCase())}</div><strong>${esc(e.member)}</strong> — ${esc(e.reason)}`));
+      return;
     case 'spend':
       totals.cost = e.amount;
       spendKnown = true;
@@ -684,6 +783,8 @@ function handle(e: HudEvent): void {
 }
 
 api.onEvent((e) => {
+  if (mode === 'replay' && (e.kind === 'operator' || e.kind === 'permission_request' || (e.kind === 'status' && e.state === 'running'))) replay.close();
+  if (mode === 'replay' && e.kind === 'mission' && e.projectId === settings?.activeProjectId) mission = e.mission;
   if (mode === 'live') handle(e);
 });
 
@@ -834,7 +935,13 @@ promptEl.addEventListener('keydown', (e) => {
 document.addEventListener('keydown', (e) => {
   if (modalOpen()) return;
   const typing = document.activeElement === promptEl;
-  if (e.key === 'Escape') stop();
+  if (replay.active && !typing && e.key === ' ') {
+    e.preventDefault();
+    replay.toggle();
+  } else if (e.key === 'Escape') {
+    if (replay.active) replay.close();
+    else stop();
+  }
   else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
     e.preventDefault();
     showSettings(false);
@@ -855,6 +962,7 @@ function applySettings(): void {
   $('btn-voice').classList.toggle('on', settings.voice);
   syncGalaxy();
   renderBridgeHeader();
+  if (document.body.dataset.view === 'bridge') renderSystems();
   // Without the desktop app there are no crew events: seat the crew from settings.
   if (api.platform === 'browser' && mode === 'live') {
     crewMode = settings.crewMode;
@@ -896,6 +1004,7 @@ async function boot(): Promise<void> {
   $('btn-sound').classList.toggle('on', sfx.enabled);
   settings = await api.getSettings();
   applySettings();
+  void loadMission();
   setStatus('idle');
   updateTelemetry();
 

@@ -32,10 +32,18 @@ const WORDS: Record<Exclude<Category, 'other'>, RegExp> = {
   review: /\b(review|audit|check (the|my) code|second opinion|critique)\b/i,
 };
 
+/** Generic change verbs: a weak hint of feature work that any specific word outweighs. */
+const CHANGE_VERBS = /\b(update|change|modify|edit|improve|tweak)\b/gi;
+
 /** Rough task category from its wording. */
 export function classifyTask(text: string): Category {
   let best: Category = 'other';
   let bestScore = 0;
+  const verbs = (text.match(CHANGE_VERBS)?.length ?? 0) * 0.5;
+  if (verbs) {
+    best = 'code';
+    bestScore = verbs;
+  }
   for (const [cat, re] of Object.entries(WORDS) as [Exclude<Category, 'other'>, RegExp][]) {
     const m = text.match(new RegExp(re.source, 'gi'));
     // earlier categories win ties: planning beats "add", debugging beats "tests"

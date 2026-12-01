@@ -73,6 +73,7 @@
           <div class="seg2 small" id="bridge-mode">
             <button type="button" data-mode="single">SINGLE + FAILOVER</button>
             <button type="button" data-mode="advisor">★ ADVISOR DELEGATES</button>
+            <button type="button" data-mode="routed" title="KEY sends each task to the model that fits it — strong models for planning, cheap or local ones for tests and boilerplate — and learns from the results">⚡ SMART ROUTING</button>
           </div>
           <label class="check"><input type="checkbox" id="bridge-failover" /> Failover</label>
           <button class="btn" id="btn-exit-bridge">⟵ LEAVE BRIDGE</button>
@@ -80,6 +81,7 @@
         <div class="gx-hint">Click a seat to edit that model's station · the empty seat adds a model · right-click to leave</div>
       </div>
       <aside id="station" class="panel station" hidden></aside>
+      <aside id="systems" class="panel systems"></aside>
 
       <aside class="panel left">
         <div class="panel-head"><span>ACTIVITY STREAM</span><button class="link-btn" id="btn-clear" title="Clear the stream">CLEAR</button></div>
@@ -90,6 +92,10 @@
         <section>
           <div class="panel-head"><span>CREW</span><span class="count" id="crew-mode"></span><button class="link-btn" id="btn-usage" title="Re-check usage and retry models marked out">↻ USAGE</button></div>
           <ul id="crew" class="crew"><li class="empty">Loading crew…</li></ul>
+        </section>
+        <section id="mission-sec" hidden>
+          <div class="panel-head"><span>MISSION BRANCH</span><span class="count">GIT CHECKPOINTS</span></div>
+          <div id="mission" class="mission-branch"></div>
         </section>
         <section>
           <div class="panel-head"><span>MISSION PLAN</span><span class="count" id="todo-count"></span></div>
@@ -120,7 +126,9 @@
           <button class="chip" id="chip-folder" title="Choose the folder KEY works in"><span class="k">DIR</span><span id="cwd-text">—</span></button>
           <button class="chip" id="chip-new" title="Start a fresh conversation (keeps the map)">NEW SESSION</button>
           <button class="chip" id="chip-demo" title="Watch a simulated mission">▶ DEMO</button>
+          <button class="chip" id="chip-replay" title="Scrub back through how a past mission unfolded">⏪ REPLAY</button>
         </div>
+        <div id="replay" class="replay" hidden></div>
         <div class="command-box">
           <span class="prompt-glyph">›</span>
           <textarea id="prompt" rows="1" placeholder="Give KEY a task…  e.g. “Find why the login test fails and fix it”" spellcheck="false"></textarea>

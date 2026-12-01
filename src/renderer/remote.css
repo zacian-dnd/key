@@ -505,3 +505,9 @@ textarea {
   color: var(--muted);
   margin: 0;
 }
+.r-mission-card {
+  border-color: var(--green, #6dffb3);
+}
+#r-mission[hidden] {
+  display: none;
+}

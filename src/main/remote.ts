@@ -47,7 +47,7 @@ export function keysMatch(given: string, expected: string): boolean {
 // ---------------------------------------------------------------- event relay
 
 const FEED_KINDS = new Set<HudEvent['kind']>([
-  'operator', 'text', 'tool_start', 'tool_end', 'agent_spawn', 'result', 'error', 'handoff', 'notice', 'todos', 'session', 'status',
+  'operator', 'text', 'tool_start', 'tool_end', 'agent_spawn', 'result', 'error', 'handoff', 'notice', 'todos', 'session', 'status', 'review', 'routed',
 ]);
 
 /** Phones don't need whole file contents: keep tool inputs small. */
@@ -79,6 +79,8 @@ export interface RemoteHandlers {
   selectProject(id: string): Promise<void>;
   newSession(): void;
   refreshUsage(): void;
+  applyMission(): Promise<{ ok: boolean; message: string }>;
+  discardMission(): Promise<void>;
   state(): RemoteState;
   onClients(n: number): void;
 }
@@ -103,6 +105,8 @@ export class RemoteServer {
   private clients = new Set<http.ServerResponse>();
   private buffer: HudEvent[] = [];
   private crew: HudEvent | null = null;
+  /** Latest mission state per project, so a phone that connects later can APPLY. */
+  private missions = new Map<string, HudEvent>();
   private pending = new Map<string, HudEvent>();
   private fails = new Map<string, { n: number; until: number }>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -162,6 +166,7 @@ export class RemoteServer {
   /** Called for every HUD event KEY produces. */
   relay(e: HudEvent): void {
     if (e.kind === 'crew') this.crew = e;
+    else if (e.kind === 'mission') this.missions.set(e.projectId, e);
     else if (e.kind === 'permission_request') this.pending.set(e.requestId, slimEvent(e));
     else if (e.kind === 'permission_cancelled') this.pending.delete(e.requestId);
     else if (FEED_KINDS.has(e.kind)) {
@@ -182,7 +187,8 @@ export class RemoteServer {
   }
 
   private snapshot(): unknown {
-    return { events: this.buffer, crew: this.crew, pending: [...this.pending.values()], state: this.handlers.state() };
+    const state = this.handlers.state();
+    return { events: this.buffer, crew: this.crew, mission: this.missions.get(state.activeProjectId) ?? null, pending: [...this.pending.values()], state };
   }
 
   /** `running` can be passed when the caller knows better than state() (e.g. the status just changed). */
@@ -297,6 +303,15 @@ export class RemoteServer {
         return this.send(res, 200, { ok: true });
       case '/api/usage':
         this.handlers.refreshUsage();
+        return this.send(res, 200, { ok: true });
+      case '/api/mission/apply': {
+        if (this.handlers.state().running) return this.send(res, 409, { error: 'Wait for the crew to finish first.' });
+        const r = await this.handlers.applyMission();
+        return this.send(res, r.ok ? 200 : 409, r.ok ? { ok: true, message: r.message } : { error: r.message });
+      }
+      case '/api/mission/discard':
+        if (this.handlers.state().running) return this.send(res, 409, { error: 'Wait for the crew to finish first.' });
+        await this.handlers.discardMission();
         return this.send(res, 200, { ok: true });
       default:
         return this.send(res, 404, { error: 'not found' });

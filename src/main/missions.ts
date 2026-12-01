@@ -194,7 +194,8 @@ export class MissionControl {
   async rollback(projectId: string, sha: string): Promise<void> {
     const l = this.live.get(projectId);
     if (!l) return;
-    await this.run(l.ws.path, () => rollback(l.ws, sha));
+    // 'start' = undo everything the mission did
+    await this.run(l.ws.path, () => rollback(l.ws, sha === 'start' ? l.ws.base : sha));
     await this.refresh(projectId);
   }
 

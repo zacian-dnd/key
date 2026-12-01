@@ -6,6 +6,7 @@ import '@fontsource/jetbrains-mono/400.css';
 import './remote.css';
 import { ROOT_AGENT, type HudEvent, type PermissionDecision, type ToolOp } from '../shared/events';
 import { usageText, type CrewStatus } from '../shared/crew';
+import type { MissionInfo } from '../shared/missions';
 import { esc, fmtDuration, fmtTokens, inputSummary, md } from './hud/format';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -306,6 +307,32 @@ function draw(): void {
   requestAnimationFrame(draw);
 }
 
+// ---------------------------------------------------------------- mission branch (apply from the phone)
+
+function renderMission(m: MissionInfo | null): void {
+  const el = $('r-mission');
+  const waiting = !!m && (m.status === 'pending' || m.status === 'rejected' || m.status === 'conflict');
+  el.hidden = !waiting;
+  if (!m || !waiting) return;
+  const what = m.status === 'pending' ? 'READY TO APPLY' : m.status === 'rejected' ? 'REVIEW ASKED FOR CHANGES' : 'CONFLICT';
+  el.innerHTML = `<div class="r-approve r-mission-card">
+    <div class="r-approve-head">⎇ ${what}</div>
+    <div class="r-approve-tool">${esc(m.title)}</div>
+    ${m.message ? `<div class="r-approve-desc">${esc(m.message)}</div>` : ''}
+    ${m.review && !m.review.approved && m.review.findings ? `<pre>${esc(m.review.findings.slice(0, 800))}</pre>` : ''}
+    <div class="r-approve-btns">
+      <button type="button" data-m="discard" class="deny">DISCARD</button>
+      <button type="button" data-m="apply" class="allow">${m.status === 'rejected' ? 'APPLY ANYWAY' : 'APPLY'}</button>
+    </div></div>`;
+  el.querySelectorAll<HTMLButtonElement>('[data-m]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (b.dataset.m === 'discard' && !confirm('Throw this mission away? The project stays as it is.')) return;
+      const r = await post(`/api/mission/${b.dataset.m}`);
+      if (!r.ok) add('err', esc(r.error ?? 'Failed'));
+    }),
+  );
+}
+
 // ---------------------------------------------------------------- events
 
 function handle(e: HudEvent): void {
@@ -396,6 +423,16 @@ function handle(e: HudEvent): void {
       crew = e.members;
       renderCrew();
       return;
+    case 'mission':
+      renderMission(e.mission);
+      return;
+    case 'review':
+      if (e.stage === 'start') add('handoff', `<div class="who">CROSS REVIEW${e.round > 1 ? ` · ROUND ${e.round}` : ''}</div><strong>${esc(e.reviewer)}</strong> reviews ${esc(e.author)}’s changes`);
+      else add(e.approved ? 'report' : 'handoff', `<div class="who">${e.approved ? '✓ REVIEW APPROVED' : '✕ CHANGES REQUESTED'}</div>${md((e.findings ?? '').slice(0, 1200))}`);
+      return;
+    case 'routed':
+      add('handoff', `<div class="who">⚡ ROUTED · ${esc(e.category.toUpperCase())}</div><strong>${esc(e.member)}</strong> — ${esc(e.reason)}`);
+      return;
     case 'permission_request':
       addApproval(e);
       return;
@@ -433,11 +470,12 @@ function connect(): void {
   $('r-conn').textContent = 'CONNECTING…';
   es.addEventListener('open', () => ($('r-conn').textContent = '● LINKED'));
   es.addEventListener('snapshot', (m) => {
-    const snap = JSON.parse((m as MessageEvent).data) as { events: HudEvent[]; crew: HudEvent | null; pending: HudEvent[]; state: RemoteState };
+    const snap = JSON.parse((m as MessageEvent).data) as { events: HudEvent[]; crew: HudEvent | null; mission?: HudEvent | null; pending: HudEvent[]; state: RemoteState };
     feed.innerHTML = '';
     approvals.innerHTML = '';
     tools.clear();
     if (snap.crew) handle(snap.crew);
+    renderMission(snap.mission?.kind === 'mission' ? snap.mission.mission : null);
     for (const e of snap.events) handle(e);
     for (const e of snap.pending) handle(e);
     applyState(snap.state);

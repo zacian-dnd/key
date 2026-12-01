@@ -85,6 +85,15 @@ function answer(requestId: string, d: PermissionDecision): void {
   send({ kind: 'permission_cancelled', requestId });
 }
 
+/** APPLY from the desktop or the phone. */
+async function applyActiveMission(): Promise<{ ok: boolean; message: string }> {
+  if (crew.running) return { ok: false, message: 'Wait for the crew to finish first.' };
+  const s = loadSettings();
+  const r = await crew.missions.apply(s.activeProjectId);
+  if (r.ok && s.mission.syncInstructions) crew.syncInstructionsNow(s);
+  return r;
+}
+
 // ---------------------------------------------------------------- Phone Link
 
 const remote: RemoteServer = new RemoteServer(path.join(here, '../renderer'), {
@@ -101,6 +110,8 @@ const remote: RemoteServer = new RemoteServer(path.join(here, '../renderer'), {
     send({ kind: 'notice', message: 'New session started from the phone' });
   },
   refreshUsage: () => void crew.refreshUsage(loadSettings()),
+  applyMission: () => applyActiveMission(),
+  discardMission: () => crew.missions.discard(loadSettings().activeProjectId),
   state: () => {
     const s = loadSettings();
     return { projects: s.projects.map((p) => ({ id: p.id, name: p.name, cwd: p.cwd })), activeProjectId: s.activeProjectId, running: crew.running };
@@ -291,13 +302,7 @@ ipcMain.handle('key:chatgptLogin', () => chatgptLogin(send));
 // ---------------------------------------------------------------- missions, replay, track record
 
 ipcMain.handle('key:getMission', () => crew.missions.get(loadSettings().activeProjectId));
-ipcMain.handle('key:applyMission', async () => {
-  if (crew.running) return { ok: false, message: 'Wait for the crew to finish first.' };
-  const s = loadSettings();
-  const r = await crew.missions.apply(s.activeProjectId);
-  if (r.ok && s.mission.syncInstructions) crew.syncInstructionsNow(s);
-  return r;
-});
+ipcMain.handle('key:applyMission', () => applyActiveMission());
 ipcMain.handle('key:discardMission', async () => {
   if (crew.running) return;
   await crew.missions.discard(loadSettings().activeProjectId);

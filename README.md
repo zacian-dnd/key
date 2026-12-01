@@ -23,6 +23,22 @@ Type a task, hit **ENGAGE**, and watch it play out in space:
 - **Authorization prompts** — before editing files or running commands (in the default mode), KEY asks you, showing the exact command or a diff.
 - **Optional voice** — KEY can read mission reports aloud.
 
+## Missions: checkpoints, cross review and smart routing
+
+Board the bridge to find **SHIP SYSTEMS** on the left. Each star system has its own settings:
+
+![A mission after cross review, waiting to be applied](docs/missions.png)
+
+- **Git checkpoints** (on by default in a git project) — every mission runs on its own branch in its own [git worktree](https://git-scm.com/docs/git-worktree), so your folder stays untouched while the crew works. Every step that changes files becomes a commit, labelled with the model that made it. The **MISSION BRANCH** panel lists the checkpoints: **↺ BACK HERE** rolls back to any of them, **↺ UNDO ALL** undoes the whole mission. Workers the advisor delegates to each get their own worktree and are merged back when done, so parallel agents never clash. Not a git repo yet? **INIT GIT** makes one. Uncommitted work in your folder is carried into the mission, and is never touched when the mission is applied.
+- **Auto-apply** — finished missions go into your folder automatically. Turn it off to review first and press **APPLY** (or **DISCARD**), on the desktop or from your phone.
+- **Cross review** — before anything is applied, a model from *another* provider reviews the diff (read-only) and gives a verdict. If it asks for changes, the author fixes them and the reviewer looks again (up to 2 rounds). Claude and GPT catch different mistakes. Review only runs when a mission actually has changes to apply. Pick the reviewer, or let KEY choose one from a different model family.
+- **⚡ Smart routing** — a third crew mode next to *Single* and *Advisor*. KEY classifies each task (planning, debugging, feature work, tests, refactors, docs, boilerplate…) and sends it to the model that fits: a strong model for planning and hard bugs, a cheap or local one for tests, renames and boilerplate. The model's own description on its station counts, and so does how much usage it has left.
+- **Learning from results** — KEY records which model succeeded or failed at which kind of task, and which ones reviewers sent back. Routing uses this, the advisor sees it in its crew roster, and each station on the bridge shows its **track record**.
+- **One instructions file** — keeps `CLAUDE.md`, `AGENTS.md` and `GEMINI.md` identical, so every model follows the same project rules. Edit any one of them; KEY copies it to the others before the next mission. If two were edited differently, KEY asks which one to keep instead of overwriting.
+- **Local context compression** — with a local model set up (Ollama, LM Studio…), it summarises older parts of the mission log in the background, so handoffs between cloud models stay small and cheap. It runs on your machine, so it costs nothing.
+
+**⏪ REPLAY** (under the map) records every mission. Pick one, then play it at 1×, 4× or 16×, or drag the timeline to scrub back and watch ships fly, files light up and models hand off. **● LIVE** returns to the live map. It's handy for debugging, and it makes a good demo video.
+
 Every model gets the same project context: KEY keeps one **shared mission log** (every request, reply, action and handoff from every model) and briefs any model that joins from it; the advisor can read the whole log on demand. Instruction files are shared across engines too — Codex reads `CLAUDE.md`, and Claude's engine reads `AGENTS.md` (plus `GEMINI.md`, `.cursorrules` and Copilot instructions).
 
 ## Install
@@ -114,6 +130,8 @@ On the phone you get the live feed, your crew with usage left, a radar of the so
 | --- | --- |
 | Run a task | Type in the command box, press **Enter** (Shift+Enter for a new line) |
 | Stop | **Esc** or **ABORT** |
+| Apply / discard a mission | **APPLY** / **DISCARD** in the MISSION BRANCH panel (or on your phone) |
+| Replay a mission | **⏪ REPLAY** · **Space** play/pause · drag the timeline · **Esc** back to live |
 | Follow-up | Just type again — KEY remembers the conversation until you click **NEW SESSION** |
 | Rotate / zoom / pan | Drag / scroll / right-drag in the 3D view |
 | Inspect a node | Click it (or click an entry in the activity stream) |
@@ -159,7 +177,16 @@ src/
                  shared mission log, runs delegations, fails over on usage limits
     crew-mcp.ts  the advisor's tools (crew_roster, delegate, mission_log),
                  served over MCP on 127.0.0.1 with a per-run token
-    mission.ts   shared mission log + cross-engine instruction files
+    mission.ts   shared mission log (+ local compression) and cross-engine
+                 instruction files
+    checkpoints.ts / missions.ts
+                 git branch + worktree per mission, auto-commit per step,
+                 rollback, apply, worker forks merged back
+    review.ts    cross review: reviewer choice, prompts, verdicts
+    stats.ts     track record per model and task type (learning)
+    instructions.ts  CLAUDE.md / AGENTS.md / GEMINI.md sync
+    compress.ts  local-model summaries of the mission log
+    replay.ts    mission recordings for the replay timeline
     usage.ts     plan % left (Claude, ChatGPT), DeepSeek balance, OUT marks
     remote.ts    Phone Link: serves the phone remote, relays live events,
                  pairing-key auth with lockout, optional ntfy alerts
@@ -171,7 +198,8 @@ src/
     settings.ts  settings + encrypted API key storage
     main.ts      window + IPC
   preload/     the safe `window.keyApi` bridge
-  shared/      event types + tool→map classification (incl. shell commands)
+  shared/      event types + tool→map classification (incl. shell commands),
+               router.ts (smart routing: task types, model tiers, scoring)
   renderer/    the HUD
     scene/       Three.js: galaxy, solar system (planets, data belt, ships),
                  bridge interior, warp transitions; models.ts loads Blender models

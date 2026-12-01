@@ -298,8 +298,24 @@ export async function applyMission(ws: Workspace, title: string): Promise<{ ok: 
   };
 }
 
+/** Worker worktrees left behind by an interrupted mission (KEY quit mid-delegation). */
+async function removeStrayForks(ws: Workspace, dropBranches: boolean): Promise<void> {
+  const list = (await git(ws.repo, ['worktree', 'list', '--porcelain'], { allowFail: true })).out;
+  for (const line of list.split('\n')) {
+    const wt = line.startsWith('worktree ') ? line.slice(9).trim() : '';
+    if (!wt.startsWith(`${ws.path}--`)) continue;
+    await git(ws.repo, ['worktree', 'remove', '--force', wt], { allowFail: true });
+    fs.rmSync(wt, { recursive: true, force: true });
+  }
+  if (dropBranches) {
+    const br = (await git(ws.repo, ['branch', '--list', '--format=%(refname:short)', `${ws.branch}--*`], { allowFail: true })).out.split('\n').filter(Boolean);
+    for (const b of br) await git(ws.repo, ['branch', '-D', b], { allowFail: true });
+  }
+}
+
 /** Throw a mission away: remove its worktree and branch. */
 export async function discardMission(ws: Workspace): Promise<void> {
+  await removeStrayForks(ws, true);
   await git(ws.repo, ['worktree', 'remove', '--force', ws.path], { allowFail: true });
   await git(ws.repo, ['branch', '-D', ws.branch], { allowFail: true });
   fs.rmSync(ws.path, { recursive: true, force: true });
@@ -308,6 +324,7 @@ export async function discardMission(ws: Workspace): Promise<void> {
 
 /** After applying: drop the worktree but keep the branch, so the history stays reachable. */
 export async function closeWorktree(ws: Workspace): Promise<void> {
+  await removeStrayForks(ws, false);
   await git(ws.repo, ['worktree', 'remove', '--force', ws.path], { allowFail: true });
   fs.rmSync(ws.path, { recursive: true, force: true });
   await git(ws.repo, ['worktree', 'prune'], { allowFail: true });

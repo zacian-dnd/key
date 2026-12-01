@@ -9,6 +9,8 @@ export interface StationCtx {
   mode: CrewMode;
   save: (patch: Partial<AppSettings>) => Promise<void>;
   close: () => void;
+  /** Fill in this model's track record (success per kind of task). */
+  track?: (el: HTMLElement, m: CrewMember) => void;
 }
 
 function modelOptions(p: ProviderId): string {
@@ -31,7 +33,7 @@ export function renderStation(el: HTMLElement, ref: SeatRef, ctx: StationCtx): v
   if (isNew) m.skills = defaultSkills(m.provider);
   const status = ctx.members.find((x) => x.member.id === m.id);
   const isCommand = !isNew && s.advisorId === m.id;
-  const role = isNew ? 'EMPTY SEAT' : isCommand ? (ctx.mode === 'advisor' ? '★ ADVISOR · COMMAND SEAT' : '★ LEAD · COMMAND SEAT') : 'CREW STATION';
+  const role = isNew ? 'EMPTY SEAT' : ctx.mode === 'routed' ? '⚡ ROUTED CREW STATION' : isCommand ? (ctx.mode === 'advisor' ? '★ ADVISOR · COMMAND SEAT' : '★ LEAD · COMMAND SEAT') : 'CREW STATION';
 
   el.innerHTML = `
     <div class="st-head">
@@ -49,8 +51,9 @@ export function renderStation(el: HTMLElement, ref: SeatRef, ctx: StationCtx): v
     </label>
     <label class="st-field"><span>WHAT IT DOES ON THIS CREW</span>
       <textarea data-f="skills" rows="3" spellcheck="false" placeholder="e.g. Cheapest — writes Blender Python for animations">${esc(m.skills)}</textarea>
-      <small>The advisor reads this to decide who gets which task.</small>
+      <small>The advisor and smart routing read this to decide who gets which task.</small>
     </label>
+    ${isNew ? '' : '<div class="st-field"><span>TRACK RECORD</span><div class="st-track"><small>Loading…</small></div></div>'}
     <div class="st-actions">
       ${isNew ? '<button class="btn primary" data-act="save">ASSIGN TO SEAT</button>' : '<button class="btn primary" data-act="save">SAVE STATION</button>'}
       ${!isNew && !isCommand ? '<button class="btn" data-act="command">★ TAKE COMMAND</button>' : ''}
@@ -60,6 +63,7 @@ export function renderStation(el: HTMLElement, ref: SeatRef, ctx: StationCtx): v
     <div class="st-reserve">${crew.filter((x) => !x.enabled).length ? `Off duty: ${crew.filter((x) => !x.enabled).map((x) => `<button class="chip-sm" data-wake="${x.id}">${esc(memberName(s, x))} ↺</button>`).join(' ')}` : ''}</div>`;
 
   const q = <T extends HTMLElement>(sel: string) => el.querySelector(sel) as T;
+  if (!isNew && ctx.track) ctx.track(q('.st-track'), m);
   const read = (): CrewMember => ({
     ...m,
     provider: q<HTMLSelectElement>('[data-f="provider"]').value as ProviderId,

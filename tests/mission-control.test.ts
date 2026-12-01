@@ -27,6 +27,7 @@ test('tasks are classified by their wording', () => {
   assert.equal(classifyTask('Update the README'), 'docs');
   assert.equal(classifyTask('Scaffold a new Vite project'), 'boilerplate');
   assert.equal(classifyTask('Add a bouncing ball animation in Blender'), 'code');
+  assert.equal(classifyTask('Update app.py so it prints v2'), 'code');
 });
 
 test('model tiers', () => {

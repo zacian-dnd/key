@@ -87,13 +87,15 @@ test('applying keeps uncommitted user changes (autostash) and reports real confl
   assert.equal(fs.readFileSync(path.join(repo, 'notes.md'), 'utf8'), 'user notes\n');
 });
 
-test('discard removes the worktree and branch', async () => {
+test('discard removes the worktree and branch (and stray worker worktrees)', async () => {
   const repo = await project();
   const ws = await startMission(repo, tmp(), 'm3', 'try');
+  const stray = await forkWorkspace(ws, 'interrupted-worker');
   fs.writeFileSync(path.join(ws.path, 'x.txt'), 'x');
   await commitAll(ws, 'x', 'A');
   await discardMission(ws);
   assert.equal(fs.existsSync(ws.path), false);
+  assert.equal(fs.existsSync(stray.path), false);
   const branches = (await git(repo, ['branch', '--list', 'key/*'])).out;
   assert.equal(branches.trim(), '');
 });
