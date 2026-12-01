@@ -1,0 +1,254 @@
+// Normalized events that flow from the agent backend (main process) to the HUD.
+// The demo simulator in the renderer emits the same shapes.
+
+export type TargetKind = 'file' | 'dir' | 'command' | 'web' | 'mcp' | 'agent' | 'other';
+
+export type ToolOp = 'read' | 'write' | 'search' | 'exec' | 'fetch' | 'plan' | 'spawn' | 'other';
+
+export interface ToolTarget {
+  kind: TargetKind;
+  /** Stable key used for the 3D node (e.g. a relative path or a host). */
+  key: string;
+  /** Short label for display. */
+  label: string;
+  /** Longer detail (full path, full command, url...). */
+  detail?: string;
+}
+
+export interface TodoItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  activeForm?: string;
+}
+
+export type HudEvent =
+  | { kind: 'session'; sessionId: string; model: string; cwd: string; tools: string[]; permissionMode: string }
+  | { kind: 'status'; state: 'idle' | 'running' | 'waiting' | 'error'; note?: string }
+  | { kind: 'text'; agentId: string; text: string }
+  | { kind: 'thinking'; agentId: string }
+  | {
+      kind: 'tool_start';
+      id: string;
+      agentId: string;
+      name: string;
+      op: ToolOp;
+      target: ToolTarget;
+      input: Record<string, unknown>;
+    }
+  | { kind: 'tool_end'; id: string; isError: boolean; summary: string }
+  | { kind: 'agent_spawn'; id: string; parentId: string; description: string; subagentType?: string }
+  | { kind: 'todos'; todos: TodoItem[] }
+  | {
+      kind: 'result';
+      success: boolean;
+      text: string;
+      costUsd: number;
+      durationMs: number;
+      turns: number;
+      inputTokens: number;
+      outputTokens: number;
+    }
+  | { kind: 'error'; message: string }
+  | {
+      kind: 'permission_request';
+      requestId: string;
+      toolName: string;
+      input: Record<string, unknown>;
+      title?: string;
+      description?: string;
+      canRemember: boolean;
+    }
+  | { kind: 'permission_cancelled'; requestId: string };
+
+export type PermissionDecision = 'allow' | 'allow_always' | 'deny';
+
+export type PermissionModeChoice = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
+
+export interface AppSettings {
+  apiKey: string;
+  model: string;
+  permissionMode: PermissionModeChoice;
+  cwd: string;
+  voice: boolean;
+}
+
+export interface PublicSettings extends Omit<AppSettings, 'apiKey'> {
+  hasApiKey: boolean;
+  envApiKey: boolean;
+}
+
+export const MODELS: { id: string; label: string }[] = [
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
+  { id: 'claude-fable-5-2', label: 'Claude Fable 5.2' },
+];
+
+export const ROOT_AGENT = 'root';
+
+/** Bridge exposed by the preload script as `window.keyApi`. */
+export interface KeyApi {
+  getSettings(): Promise<PublicSettings>;
+  saveSettings(patch: Partial<AppSettings>): Promise<PublicSettings>;
+  chooseFolder(): Promise<string | null>;
+  runTask(prompt: string): Promise<void>;
+  stop(): Promise<void>;
+  newSession(): Promise<void>;
+  respondPermission(requestId: string, decision: PermissionDecision): Promise<void>;
+  onEvent(cb: (e: HudEvent) => void): () => void;
+  platform: string;
+}
+
+// ---------- tool classification (shared by backend + demo) ----------
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+function normPath(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
+/** Make `p` relative to `cwd` when it is inside it. */
+export function relPath(p: string, cwd: string): string {
+  const np = normPath(p);
+  const nc = normPath(cwd);
+  if (!np) return '.';
+  if (np === nc) return '.';
+  if (nc && np.toLowerCase().startsWith(nc.toLowerCase() + '/')) return np.slice(nc.length + 1);
+  if (!np.startsWith('/') && !/^[a-zA-Z]:\//.test(np)) return np; // already relative
+  const parts = np.split('/').filter(Boolean);
+  return '~ext/' + parts.slice(-2).join('/');
+}
+
+function basename(p: string): string {
+  const parts = normPath(p).split('/');
+  return parts[parts.length - 1] || p;
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url.slice(0, 40);
+  }
+}
+
+function clip(s: string, n: number): string {
+  const one = s.replace(/\s+/g, ' ').trim();
+  return one.length > n ? one.slice(0, n - 1) + '…' : one;
+}
+
+const READ_CMDS = new Set(['cat', 'head', 'tail', 'less', 'more', 'bat', 'wc', 'nl', 'sed', 'awk', 'jq', 'file', 'stat']);
+const LIST_CMDS = new Set(['ls', 'find', 'tree', 'fd', 'du']);
+const GREP_CMDS = new Set(['grep', 'rg', 'ag', 'egrep', 'fgrep', 'git-grep']);
+
+function looksPathy(t: string): boolean {
+  return !!t && !t.startsWith('-') && !/[*?{}$`'"=]/.test(t) && (/[\\/]/.test(t) || /\.[A-Za-z0-9]{1,8}$/.test(t) || t === '.');
+}
+
+/**
+ * Agents often read and search with plain shell commands (cat, ls, grep...).
+ * Map the simple, single-purpose ones onto the file graph so the map stays
+ * truthful; anything else stays a shell command node.
+ */
+export function classifyShell(cmd: string, cwd: string): { op: ToolOp; target: ToolTarget } | null {
+  // A simple redirect into a file is a write: `printf ... > notes.txt`
+  const redirect = cmd.match(/(?:^|[^>2&])>{1,2}\s*([^\s;&|<>]+)\s*(?:$|&&|;)/);
+  if (redirect && looksPathy(redirect[1]) && !redirect[1].startsWith('/dev/')) {
+    const rel = relPath(redirect[1], cwd);
+    return { op: 'write', target: { kind: 'file', key: rel, label: basename(rel), detail: cmd } };
+  }
+  const first = cmd.split(/&&|\|\||;|\|/)[0].trim();
+  const tokens = first.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+  if (tokens[0] === 'cd' || tokens[0] === 'sudo' || tokens[0] === 'env') return null;
+  let prog = tokens[0] ?? '';
+  let args = tokens.slice(1);
+  if (prog === 'git' && args[0] === 'grep') {
+    prog = 'git-grep';
+    args = args.slice(1);
+  }
+  if (prog === 'sed' && !args.includes('-n')) return null; // sed without -n usually edits
+  const paths = args.filter(looksPathy);
+  const clean = (t: string) => !!t && !t.startsWith('-') && !/[*?{}$`'"=()<>]/.test(t);
+  const plainArgs = args.filter(clean);
+  if (READ_CMDS.has(prog) && paths.length) {
+    const rel = relPath(paths[paths.length - 1], cwd);
+    return { op: 'read', target: { kind: 'file', key: rel, label: basename(rel), detail: cmd } };
+  }
+  if (LIST_CMDS.has(prog)) {
+    const rel = plainArgs.length ? relPath(plainArgs[0], cwd) : '.';
+    const isFile = /\.[A-Za-z0-9]{1,8}$/.test(rel) && rel !== '.';
+    if (isFile) return { op: 'read', target: { kind: 'file', key: rel, label: basename(rel), detail: cmd } };
+    return { op: 'search', target: { kind: 'dir', key: rel, label: rel === '.' ? 'project' : basename(rel), detail: cmd } };
+  }
+  if (GREP_CMDS.has(prog)) {
+    // grep PATTERN [PATH...]: the last argument is a path when there are two or more
+    const lastArg = args[args.length - 1] ?? '';
+    const positional = args.filter((t) => !t.startsWith('-'));
+    const last = clean(lastArg) && (positional.length >= 2 || looksPathy(lastArg)) ? lastArg : '';
+    const rel = last ? relPath(last, cwd) : '.';
+    if (/\.[A-Za-z0-9]{1,8}$/.test(rel) && rel !== '.') return { op: 'search', target: { kind: 'file', key: rel, label: basename(rel), detail: cmd } };
+    return { op: 'search', target: { kind: 'dir', key: rel, label: rel === '.' ? 'project' : basename(rel), detail: cmd } };
+  }
+  return null;
+}
+
+export function classifyTool(
+  name: string,
+  input: Record<string, unknown>,
+  cwd: string,
+): { op: ToolOp; target: ToolTarget } {
+  const filePath = str(input.file_path) || str(input.notebook_path);
+  switch (name) {
+    case 'Read': {
+      const rel = relPath(filePath, cwd);
+      return { op: 'read', target: { kind: 'file', key: rel, label: basename(rel), detail: filePath } };
+    }
+    case 'Write':
+    case 'Edit':
+    case 'MultiEdit':
+    case 'NotebookEdit': {
+      const rel = relPath(filePath, cwd);
+      return { op: 'write', target: { kind: 'file', key: rel, label: basename(rel), detail: filePath } };
+    }
+    case 'Glob':
+    case 'Grep':
+    case 'LS': {
+      const p = str(input.path);
+      const rel = p ? relPath(p, cwd) : '.';
+      const pattern = str(input.pattern);
+      return {
+        op: 'search',
+        target: { kind: 'dir', key: rel, label: rel === '.' ? 'project' : basename(rel), detail: pattern ? `${name} ${pattern}` : name },
+      };
+    }
+    case 'Bash':
+    case 'PowerShell':
+    case 'BashOutput': {
+      const cmd = str(input.command) || str(input.bash_id) || name;
+      const fs = name === 'Bash' ? classifyShell(cmd, cwd) : null;
+      if (fs) return fs;
+      return { op: 'exec', target: { kind: 'command', key: 'cmd:' + clip(cmd, 60), label: clip(cmd, 28), detail: cmd } };
+    }
+    case 'WebFetch': {
+      const url = str(input.url);
+      return { op: 'fetch', target: { kind: 'web', key: 'web:' + hostOf(url), label: hostOf(url), detail: url } };
+    }
+    case 'WebSearch': {
+      const q = str(input.query);
+      return { op: 'fetch', target: { kind: 'web', key: 'web:search', label: 'web search', detail: q } };
+    }
+    case 'Task':
+    case 'Agent': {
+      const d = str(input.description) || str(input.subagent_type) || 'subagent';
+      return { op: 'spawn', target: { kind: 'agent', key: 'agent', label: clip(d, 28), detail: str(input.prompt) } };
+    }
+    case 'TodoWrite':
+      return { op: 'plan', target: { kind: 'other', key: 'plan', label: 'plan', detail: 'Updated task list' } };
+    default:
+      if (name.startsWith('mcp__')) {
+        const [, server = 'mcp', tool = ''] = name.split('__');
+        return { op: 'other', target: { kind: 'mcp', key: 'mcp:' + server, label: server, detail: tool } };
+      }
+      return { op: 'other', target: { kind: 'other', key: 'tool:' + name, label: name, detail: clip(JSON.stringify(input), 200) } };
+  }
+}

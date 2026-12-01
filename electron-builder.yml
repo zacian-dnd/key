@@ -1,0 +1,37 @@
+appId: dev.key.hud
+productName: KEY
+copyright: Copyright © 2026
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - package.json
+  - "!**/*.map"
+  # Linux installs both glibc and musl engine builds; ship only glibc.
+  - "!node_modules/@anthropic-ai/claude-agent-sdk-linux-*-musl/**"
+# The Claude Agent SDK ships a native `claude` binary per platform; it has to be
+# a real file on disk (not inside app.asar) so it can be launched.
+asarUnpack:
+  - node_modules/@anthropic-ai/claude-agent-sdk-*/**
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  target:
+    - target: dmg
+  # Ad-hoc signed (no Apple developer account needed). macOS will ask you to
+  # approve it the first time — see README.
+  identity: "-"
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+win:
+  icon: build/icon.png
+  artifactName: ${productName}-${version}-windows-${arch}-setup.${ext}
+  target:
+    - target: nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+linux:
+  icon: build/icon.png
+  target: [AppImage]
+  category: Development
