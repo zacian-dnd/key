@@ -1,4 +1,5 @@
 import type { HudEvent, KeyApi, PublicSettings } from '../shared/events';
+import { DEFAULT_MISSION_PREFS } from '../shared/missions';
 
 declare global {
   interface Window {
@@ -28,10 +29,11 @@ export function getApi(): KeyApi {
     advisorId: 'm_lead',
     crewMode: 'advisor',
     failover: true,
+    mission: { ...DEFAULT_MISSION_PREFS },
     projects: [
-      { id: 'p_aurora', name: 'aurora', cwd: '/Users/you/projects/aurora', crew: [], advisorId: null, crewMode: 'advisor', failover: true, lastUsed: 0 },
-      { id: 'p_orbit', name: 'blender-orbit', cwd: '/Users/you/projects/blender-orbit', crew: [], advisorId: null, crewMode: 'advisor', failover: true, lastUsed: 0 },
-      { id: 'p_shop', name: 'nebula-shop', cwd: '/Users/you/projects/nebula-shop', crew: [], advisorId: null, crewMode: 'single', failover: true, lastUsed: 0 },
+      { id: 'p_aurora', name: 'aurora', cwd: '/Users/you/projects/aurora', crew: [], advisorId: null, crewMode: 'advisor', failover: true, mission: { ...DEFAULT_MISSION_PREFS }, lastUsed: 0 },
+      { id: 'p_orbit', name: 'blender-orbit', cwd: '/Users/you/projects/blender-orbit', crew: [], advisorId: null, crewMode: 'advisor', failover: true, mission: { ...DEFAULT_MISSION_PREFS }, lastUsed: 0 },
+      { id: 'p_shop', name: 'nebula-shop', cwd: '/Users/you/projects/nebula-shop', crew: [], advisorId: null, crewMode: 'single', failover: true, mission: { ...DEFAULT_MISSION_PREFS }, lastUsed: 0 },
     ],
     activeProjectId: 'p_aurora',
     remoteEnabled: false,
@@ -82,6 +84,15 @@ export function getApi(): KeyApi {
     resetRemoteKey: async () => ({ enabled: false, port: 7420, urls: [], clients: 0, ntfyTopic: '' }),
     setNtfyTopic: async () => ({ enabled: false, port: 7420, urls: [], clients: 0, ntfyTopic: '' }),
     testNtfy: async () => ({ ok: false, error: 'Needs the desktop app.' }),
+    getMission: async () => null,
+    applyMission: async () => ({ ok: false, message: 'Needs the desktop app.' }),
+    discardMission: async () => {},
+    rollbackMission: async () => {},
+    initGit: async () => ({ ok: false, message: 'Needs the desktop app.' }),
+    listReplays: async () => [],
+    loadReplay: async () => null,
+    syncInstructionsNow: async () => ({ action: 'none', message: 'Needs the desktop app.' }),
+    memberStats: async () => ({}),
     removeProject: async () => settings,
     onEvent: (cb) => {
       listeners.add(cb);

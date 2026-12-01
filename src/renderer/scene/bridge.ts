@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import type { CrewStatus } from '../../shared/crew';
+import type { CrewMode, CrewStatus } from '../../shared/crew';
 import { usageText } from '../../shared/crew';
 import { glowTexture } from './textures';
 import { makeBridgeRoom, makeChair, makeHologram, PROVIDER_COLORS } from './procedural';
@@ -83,7 +83,7 @@ export class Bridge {
     return new THREE.Vector3(Math.sin(a) * r, 0, -3.2 + Math.cos(a) * r);
   }
 
-  setCrew(members: CrewStatus[], mode: 'single' | 'advisor'): void {
+  setCrew(members: CrewStatus[], mode: CrewMode): void {
     for (const s of this.seats) {
       this.seatLayer.remove(s.group);
       s.labelEl.remove();
@@ -119,7 +119,7 @@ export class Bridge {
       const el = document.createElement('div');
       el.className = 'seat-label' + (command ? ' cmd-seat' : '') + (status ? '' : ' empty');
       if (status) {
-        const role = command ? (mode === 'advisor' ? '★ ADVISOR · COMMAND' : '★ LEAD · COMMAND') : 'CREW';
+        const role = mode === 'routed' ? '⚡ ROUTED CREW' : command ? (mode === 'advisor' ? '★ ADVISOR · COMMAND' : '★ LEAD · COMMAND') : 'CREW';
         el.innerHTML = `<div class="sl-role">${role}</div><div class="sl-name">${escapeHtml(status.name)}</div><div class="sl-usage">${escapeHtml(
           status.ready ? usageText(status.member.provider, status.usage) : 'not set up',
         )}</div>${status.member.skills ? `<div class="sl-skills">${escapeHtml(status.member.skills)}</div>` : ''}`;

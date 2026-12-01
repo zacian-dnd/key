@@ -23,6 +23,15 @@ const api: KeyApi = {
   resetRemoteKey: () => ipcRenderer.invoke('key:resetRemoteKey'),
   setNtfyTopic: (topic: string) => ipcRenderer.invoke('key:setNtfyTopic', topic),
   testNtfy: () => ipcRenderer.invoke('key:testNtfy'),
+  getMission: () => ipcRenderer.invoke('key:getMission'),
+  applyMission: () => ipcRenderer.invoke('key:applyMission'),
+  discardMission: () => ipcRenderer.invoke('key:discardMission'),
+  rollbackMission: (sha: string) => ipcRenderer.invoke('key:rollbackMission', sha),
+  initGit: () => ipcRenderer.invoke('key:initGit'),
+  listReplays: () => ipcRenderer.invoke('key:listReplays'),
+  loadReplay: (id: string) => ipcRenderer.invoke('key:loadReplay', id),
+  syncInstructionsNow: (prefer?: string) => ipcRenderer.invoke('key:syncInstructionsNow', prefer),
+  memberStats: (provider: string, model: string) => ipcRenderer.invoke('key:memberStats', provider, model),
   onEvent: (cb: (e: HudEvent) => void) => {
     const listener = (_e: IpcRendererEvent, ev: HudEvent) => cb(ev);
     ipcRenderer.on('key:event', listener);

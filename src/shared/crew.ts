@@ -22,7 +22,7 @@ export interface CrewMember {
   enabled: boolean;
 }
 
-export type CrewMode = 'single' | 'advisor';
+export type CrewMode = 'single' | 'advisor' | 'routed';
 
 /** Live availability of one member, as shown in the CREW panel and given to the advisor. */
 export interface MemberUsage {

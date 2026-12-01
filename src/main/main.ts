@@ -2,7 +2,10 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Orchestrator } from './orchestrator';
-import { addProject, loadSettings, removeProject, saveSettings, selectProject, toPublic } from './settings';
+import { addProject, loadSettings, missionPrefsOf, removeProject, saveMissionPrefs, saveSettings, selectProject, toPublic } from './settings';
+import { MissionRecorder } from './replay';
+import { initRepo } from './checkpoints';
+import { StatsStore } from './stats';
 import { fixPathFromLoginShell } from './shellEnv';
 import { checkClaudeLogin, listLocalModels } from './providers';
 import { chatgptLogin, checkChatgptLogin } from './codex';
@@ -15,11 +18,17 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 let win: BrowserWindow | null = null;
 
 fixPathFromLoginShell();
+// before anything asks for userData, so every file lives in the same folder
+app.setName('KEY');
 
 // set once the Phone Link server exists (send() can run before that)
 let remoteRef: RemoteServer | null = null;
 
+// mission replay: every event of a mission, with timing
+const recorder = new MissionRecorder(path.join(app.getPath('userData'), 'replays'));
+
 function send(e: HudEvent): void {
+  recorder.push(e);
   if (win && !win.isDestroyed()) win.webContents.send('key:event', e);
   remoteRef?.relay(e);
   if (e.kind === 'status') remoteRef?.broadcastState(e.state === 'running' || e.state === 'waiting');
@@ -45,7 +54,10 @@ function alert(e: HudEvent): void {
 }
 
 const PROVIDER_IDS = ['anthropic', 'claude-plan', 'openai', 'chatgpt', 'deepseek', 'local'];
-const crew = new Orchestrator(send);
+const crew = new Orchestrator(send, {
+  dataDir: app.getPath('userData'),
+  savePrefs: (projectId, patch) => void saveMissionPrefs(projectId, patch),
+});
 
 /** One way in for every task, from the desktop or the phone. */
 function startTask(prompt: string, source: 'desktop' | 'phone'): void {
@@ -58,9 +70,13 @@ function startTask(prompt: string, source: 'desktop' | 'phone'): void {
     send({ kind: 'error', message: 'Your galaxy is empty. Add a star system (a project folder) first: GALAXY → + NEW STAR SYSTEM.' });
     return;
   }
+  recorder.start(s.activeProjectId, prompt.split('\n')[0].slice(0, 120));
   send({ kind: 'operator', text: prompt, source });
   // Don't await: events stream back over 'key:event'.
-  void crew.runTask(prompt, s);
+  void crew.runTask(prompt, s).then((status) => {
+    const summary = recorder.finish(status);
+    if (summary) send({ kind: 'notice', message: `Mission recorded for replay (${Math.round(summary.durationMs / 1000)}s, ${summary.events} events).` });
+  });
 }
 
 function answer(requestId: string, d: PermissionDecision): void {
@@ -197,7 +213,12 @@ ipcMain.handle('key:saveSettings', (_e, patch: Partial<AppSettings>) => {
     if (c.length) clean.crew = c;
   }
   if (typeof patch.advisorId === 'string') clean.advisorId = patch.advisorId;
-  if (patch.crewMode === 'single' || patch.crewMode === 'advisor') clean.crewMode = patch.crewMode;
+  if (patch.crewMode === 'single' || patch.crewMode === 'advisor' || patch.crewMode === 'routed') clean.crewMode = patch.crewMode;
+  if (patch.mission && typeof patch.mission === 'object') {
+    const cur = loadSettings().mission;
+    // the sync hash is KEY's own bookkeeping
+    clean.mission = missionPrefsOf({ ...cur, ...patch.mission, instructionsHash: cur.instructionsHash });
+  }
   if (typeof patch.failover === 'boolean') clean.failover = patch.failover;
   if (patch.permissionMode && ['default', 'acceptEdits', 'plan', 'bypassPermissions'].includes(patch.permissionMode))
     clean.permissionMode = patch.permissionMode;
@@ -267,9 +288,52 @@ ipcMain.handle('key:listLocalModels', (_e, baseUrl: string, token?: string) =>
 ipcMain.handle('key:checkClaudeLogin', () => checkClaudeLogin(loadSettings()));
 ipcMain.handle('key:checkChatgptLogin', () => checkChatgptLogin());
 ipcMain.handle('key:chatgptLogin', () => chatgptLogin(send));
+// ---------------------------------------------------------------- missions, replay, track record
+
+ipcMain.handle('key:getMission', () => crew.missions.get(loadSettings().activeProjectId));
+ipcMain.handle('key:applyMission', async () => {
+  if (crew.running) return { ok: false, message: 'Wait for the crew to finish first.' };
+  const s = loadSettings();
+  const r = await crew.missions.apply(s.activeProjectId);
+  if (r.ok && s.mission.syncInstructions) crew.syncInstructionsNow(s);
+  return r;
+});
+ipcMain.handle('key:discardMission', async () => {
+  if (crew.running) return;
+  await crew.missions.discard(loadSettings().activeProjectId);
+});
+ipcMain.handle('key:rollbackMission', async (_e, sha: string) => {
+  if (crew.running) {
+    send({ kind: 'error', message: 'Stop the crew before rolling back.' });
+    return;
+  }
+  try {
+    await crew.missions.rollback(loadSettings().activeProjectId, String(sha));
+    send({ kind: 'notice', message: `Rolled the mission back to ${String(sha).slice(0, 7)}.` });
+  } catch (e) {
+    send({ kind: 'error', message: `Rollback failed: ${e instanceof Error ? e.message : e}` });
+  }
+});
+ipcMain.handle('key:initGit', async () => {
+  const s = loadSettings();
+  if (!s.cwd) return { ok: false, message: 'No project folder.' };
+  try {
+    await initRepo(s.cwd);
+    return { ok: true, message: 'Checkpoints are on: this folder is now a git repository.' };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : String(e) };
+  }
+});
+ipcMain.handle('key:listReplays', () => recorder.list(loadSettings().activeProjectId));
+ipcMain.handle('key:loadReplay', (_e, id: string) => recorder.load(loadSettings().activeProjectId, String(id)));
+ipcMain.handle('key:syncInstructionsNow', (_e, prefer?: string) => {
+  const r = crew.syncInstructionsNow(loadSettings(), typeof prefer === 'string' && prefer ? prefer : undefined);
+  return r;
+});
+ipcMain.handle('key:memberStats', (_e, provider: string, model: string) => crew.stats.all(StatsStore.key(String(provider), String(model))));
+
 ipcMain.handle('key:respondPermission', (_e, requestId: string, decision: PermissionDecision) => answer(requestId, decision));
 
-app.setName('KEY');
 app.whenReady().then(() => {
   createWindow();
   if (loadSettings().remoteEnabled) void startRemote();

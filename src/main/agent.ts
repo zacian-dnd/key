@@ -26,6 +26,8 @@ export interface RunOptions {
   allowTools?: string[];
   /** Plan rate-limit information as the engine reports it. */
   onRateLimit?: (info: SDKRateLimitInfo) => void;
+  /** Tools this run may not use (e.g. a read-only reviewer). */
+  disallowTools?: string[];
 }
 
 export interface RunOutcome {
@@ -70,6 +72,7 @@ export class AgentRunner {
   private cwd = '';
   private provider: ProviderId = 'anthropic';
   private sessionProvider: ProviderId | null = null;
+  private sessionCwd: string | null = null;
   private errors: string[] = [];
   private errorCode: string | undefined;
   private result: Omit<RunOutcome, 'status'> | null = null;
@@ -89,6 +92,7 @@ export class AgentRunner {
   newSession(): void {
     this.sessionId = null;
     this.sessionProvider = null;
+    this.sessionCwd = null;
   }
 
   ownsRequest(requestId: string): boolean {
@@ -138,9 +142,12 @@ export class AgentRunner {
     this.onRateLimit = opts.onRateLimit;
     // A conversation can't hop between providers: their transcripts aren't interchangeable.
     if (this.sessionProvider && this.sessionProvider !== settings.provider) this.sessionId = null;
+    // …nor between folders (each mission runs in its own worktree)
+    if (this.sessionCwd && this.sessionCwd !== settings.cwd) this.sessionId = null;
     this.sessionProvider = settings.provider;
+    this.sessionCwd = settings.cwd;
     this.abort = new AbortController();
-    const disallowed = unsupportedTools(settings);
+    const disallowed = [...unsupportedTools(settings), ...(opts.disallowTools ?? [])];
     const bypass = settings.permissionMode === 'bypassPermissions';
 
     try {

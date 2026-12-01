@@ -2,6 +2,7 @@
 // The demo simulator in the renderer emits the same shapes.
 
 import type { CrewMember, CrewMode, CrewStatus } from './crew.ts';
+import type { MissionInfo, MissionPrefs, ReplayFrame, ReplaySummary } from './missions.ts';
 
 export type TargetKind = 'file' | 'dir' | 'command' | 'web' | 'mcp' | 'agent' | 'other';
 
@@ -76,7 +77,13 @@ export type HudEvent =
   /** Phone Link status changed (e.g. a phone connected). */
   | { kind: 'remote'; clients: number }
   /** The active project changed (e.g. switched from the phone). */
-  | { kind: 'project'; activeProjectId: string };
+  | { kind: 'project'; activeProjectId: string }
+  /** The project's current mission branch: checkpoints, review, apply status. */
+  | { kind: 'mission'; projectId: string; mission: MissionInfo | null }
+  /** Cross review progress. */
+  | { kind: 'review'; stage: 'start' | 'verdict'; reviewer: string; author: string; round: number; approved?: boolean; findings?: string }
+  /** Smart routing picked a model for this task. */
+  | { kind: 'routed'; member: string; category: string; reason: string };
 
 export type PermissionDecision = 'allow' | 'allow_always' | 'deny';
 
@@ -140,6 +147,8 @@ export interface AppSettings {
   crewMode: CrewMode;
   /** Hand work to the next member when one runs out of usage or is unreachable. */
   failover: boolean;
+  /** Checkpoints, cross review, instruction sync, compression (per project). */
+  mission: MissionPrefs;
   /** Every project (a star system in the galaxy view), each with its own folder and crew. */
   projects: ProjectInfo[];
   activeProjectId: string;
@@ -177,6 +186,7 @@ export interface ProjectInfo {
   advisorId: string | null;
   crewMode: CrewMode;
   failover: boolean;
+  mission: MissionPrefs;
   lastUsed: number;
 }
 
@@ -276,6 +286,20 @@ export interface KeyApi {
   resetRemoteKey(): Promise<RemoteInfo>;
   setNtfyTopic(topic: string): Promise<RemoteInfo>;
   testNtfy(): Promise<{ ok: boolean; error?: string }>;
+  /** Mission branch controls */
+  getMission(): Promise<MissionInfo | null>;
+  applyMission(): Promise<{ ok: boolean; message: string }>;
+  discardMission(): Promise<void>;
+  rollbackMission(sha: string): Promise<void>;
+  /** Make the project a git repository so checkpoints can work. */
+  initGit(): Promise<{ ok: boolean; message: string }>;
+  /** Replays of past missions in the current project. */
+  listReplays(): Promise<ReplaySummary[]>;
+  loadReplay(id: string): Promise<{ summary: ReplaySummary; frames: ReplayFrame[] } | null>;
+  /** Resolve an instruction-file conflict by choosing the file to keep. */
+  syncInstructionsNow(prefer?: string): Promise<{ action: 'none' | 'synced' | 'conflict'; message: string; files?: string[] }>;
+  /** Track record per kind of task, for one crew member. */
+  memberStats(provider: string, model: string): Promise<Record<string, { runs: number; ok: number; fail: number; rejected: number }>>;
   onEvent(cb: (e: HudEvent) => void): () => void;
   platform: string;
 }

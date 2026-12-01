@@ -18,7 +18,7 @@ import {
   type TodoItem,
   type ToolOp,
 } from '../shared/events';
-import { memberName, usageText, type CrewStatus } from '../shared/crew';
+import { memberName, usageText, type CrewMode, type CrewStatus } from '../shared/crew';
 import { getApi } from './api';
 import { DemoRunner } from './demo';
 import { esc, fmtDuration, fmtTokens, inputSummary, md, plain } from './hud/format';
@@ -95,7 +95,7 @@ function providerInfo(): ProviderInfo {
 }
 let crewMembers: CrewStatus[] = [];
 let crewActive: string | null = null;
-let crewMode: 'single' | 'advisor' = 'single';
+let crewMode: CrewMode = 'single';
 let spendCurrency = 'USD';
 let spendKnown = false;
 let spendBalance: number | undefined;
@@ -438,7 +438,7 @@ function renderBridgeHeader(): void {
 document.querySelectorAll<HTMLButtonElement>('#bridge-mode [data-mode]').forEach((b) =>
   b.addEventListener('click', async () => {
     if (!settings || mode === 'demo') return;
-    settings = await api.saveSettings({ crewMode: b.dataset.mode as 'single' | 'advisor' });
+    settings = await api.saveSettings({ crewMode: b.dataset.mode as CrewMode });
     applySettings();
   }),
 );

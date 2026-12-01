@@ -3,7 +3,28 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AppSettings, ProjectInfo, ProviderId, PublicSettings, SecretField } from '../shared/events';
-import { defaultSkills, sanitizeCrew } from '../shared/crew';
+import { defaultSkills, sanitizeCrew, type CrewMode } from '../shared/crew';
+import { DEFAULT_MISSION_PREFS, type MissionPrefs } from '../shared/missions';
+
+function crewModeOf(v: unknown): CrewMode {
+  return v === 'advisor' || v === 'routed' ? v : 'single';
+}
+
+function missionPrefsOf(v: unknown): MissionPrefs {
+  const o = (v && typeof v === 'object' ? v : {}) as Partial<MissionPrefs>;
+  const b = (x: unknown, d: boolean) => (typeof x === 'boolean' ? x : d);
+  return {
+    checkpoints: b(o.checkpoints, DEFAULT_MISSION_PREFS.checkpoints),
+    autoApply: b(o.autoApply, DEFAULT_MISSION_PREFS.autoApply),
+    review: b(o.review, DEFAULT_MISSION_PREFS.review),
+    reviewerId: typeof o.reviewerId === 'string' ? o.reviewerId : null,
+    syncInstructions: b(o.syncInstructions, DEFAULT_MISSION_PREFS.syncInstructions),
+    instructionsHash: typeof o.instructionsHash === 'string' ? o.instructionsHash : '',
+    compressLocal: b(o.compressLocal, DEFAULT_MISSION_PREFS.compressLocal),
+  };
+}
+
+export { missionPrefsOf };
 
 function projectName(cwd: string): string {
   return path.basename(cwd.replace(/[\\/]+$/, '')) || cwd;
@@ -42,6 +63,7 @@ const DEFAULTS: Plain = {
   advisorId: null,
   crewMode: 'single',
   failover: true,
+  mission: { ...DEFAULT_MISSION_PREFS },
   projects: [],
   activeProjectId: '',
   remoteEnabled: false,
@@ -88,8 +110,9 @@ export function loadSettings(): AppSettings {
     voice: st.voice ?? DEFAULTS.voice,
     crew: sanitizeCrew(st.crew, PROVIDER_IDS),
     advisorId: typeof st.advisorId === 'string' ? st.advisorId : null,
-    crewMode: st.crewMode === 'advisor' ? 'advisor' : 'single',
+    crewMode: crewModeOf(st.crewMode),
     failover: st.failover ?? DEFAULTS.failover,
+    mission: missionPrefsOf(st.mission),
     projects: [],
     activeProjectId: '',
     remoteEnabled: st.remoteEnabled ?? false,
@@ -115,8 +138,9 @@ export function loadSettings(): AppSettings {
             cwd: p.cwd,
             crew: crew.length ? crew : c.crew,
             advisorId: typeof p.advisorId === 'string' ? p.advisorId : null,
-            crewMode: p.crewMode === 'advisor' ? 'advisor' : 'single',
+            crewMode: crewModeOf(p.crewMode),
             failover: p.failover ?? true,
+            mission: missionPrefsOf(p.mission),
             lastUsed: Number(p.lastUsed) || 0,
           } satisfies ProjectInfo;
         })
@@ -132,6 +156,7 @@ export function loadSettings(): AppSettings {
       advisorId: c.advisorId,
       crewMode: c.crewMode,
       failover: c.failover,
+      mission: c.mission,
       lastUsed: Date.now(),
     });
   }
@@ -152,6 +177,7 @@ function applyProject(s: AppSettings, p: ProjectInfo): void {
   s.advisorId = p.advisorId;
   s.crewMode = p.crewMode;
   s.failover = p.failover;
+  s.mission = p.mission;
 }
 
 /** Copy the top-level folder/crew back into the active project. */
@@ -164,6 +190,7 @@ function syncActiveProject(s: AppSettings): void {
   p.advisorId = s.advisorId;
   p.crewMode = s.crewMode;
   p.failover = s.failover;
+  p.mission = s.mission;
   p.lastUsed = Date.now();
 }
 
@@ -189,6 +216,7 @@ export function addProject(cwd: string): AppSettings {
     advisorId: s.advisorId,
     crewMode: s.crewMode,
     failover: s.failover,
+    mission: { ...s.mission, instructionsHash: '' },
     lastUsed: Date.now(),
   };
   s.projects.push(p);
@@ -228,6 +256,15 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
   fs.mkdirSync(path.dirname(file()), { recursive: true });
   fs.writeFileSync(file(), JSON.stringify(out, null, 2), { mode: 0o600 });
   return next;
+}
+
+/** Update one project's mission settings (the active one is mirrored at the top level). */
+export function saveMissionPrefs(projectId: string, patch: Partial<MissionPrefs>): AppSettings {
+  const s = loadSettings();
+  if (projectId === s.activeProjectId) return saveSettings({ mission: missionPrefsOf({ ...s.mission, ...patch }) });
+  const p = s.projects.find((x) => x.id === projectId);
+  if (p) p.mission = missionPrefsOf({ ...p.mission, ...patch });
+  return saveSettings({ projects: s.projects });
 }
 
 export function toPublic(s: AppSettings): PublicSettings {

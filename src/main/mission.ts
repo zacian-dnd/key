@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HudEvent } from '../shared/events.ts';
+import { compressPrompt } from './compress.ts';
 
 export interface LogEntry {
   t: number;
@@ -21,15 +22,52 @@ const clip = (s: string, n: number) => {
  */
 export class MissionLog {
   entries: LogEntry[] = [];
+  /** Locally compressed summary of entries[0 .. digestUpto). */
+  digest = '';
+  digestUpto = 0;
+  private compressing = false;
 
   clear(): void {
     this.entries = [];
+    this.digest = '';
+    this.digestUpto = 0;
   }
 
   add(who: string, kind: LogEntry['kind'], text: string): void {
     if (!text.trim()) return;
     this.entries.push({ t: Date.now(), who, kind, text });
-    if (this.entries.length > 2000) this.entries.splice(0, this.entries.length - 2000);
+    if (this.entries.length > 2000) {
+      const drop = this.entries.length - 2000;
+      this.entries.splice(0, drop);
+      this.digestUpto = Math.max(0, this.digestUpto - drop);
+    }
+  }
+
+  /**
+   * Fold older entries into the digest with a (local) model. Keeps the most
+   * recent `keepRecent` entries verbatim. Returns sizes before/after, or null
+   * when there wasn't enough new material.
+   */
+  async compress(complete: (prompt: string) => Promise<string>, keepRecent = 12, minNew = 16): Promise<{ before: number; after: number } | null> {
+    const upto = this.entries.length - keepRecent;
+    if (this.compressing || upto - this.digestUpto < minNew) return null;
+    this.compressing = true;
+    try {
+      const chunk = this.entries.slice(this.digestUpto, upto).map((e) => this.line(e)).join('\n');
+      const before = this.digest.length + chunk.length;
+      const digest = await complete(compressPrompt(this.digest, chunk));
+      this.digest = digest.slice(0, 6000);
+      this.digestUpto = upto;
+      return { before, after: this.digest.length };
+    } finally {
+      this.compressing = false;
+    }
+  }
+
+  private line(e: LogEntry): string {
+    const tag = { user: 'USER', say: e.who, action: `${e.who} ▸`, error: `${e.who} ✕`, result: `${e.who} ✓`, handoff: 'KEY', delegate: `${e.who} →` }[e.kind];
+    const limit = e.kind === 'user' || e.kind === 'result' ? 1500 : e.kind === 'say' ? 700 : 220;
+    return `- **${tag}**: ${clip(e.text, limit)}`;
   }
 
   /** Record what a model did from its HUD events. */
@@ -66,28 +104,29 @@ export class MissionLog {
    */
   brief(maxChars = 12000): string {
     if (!this.entries.length) return '';
-    const fmt = (e: LogEntry) => {
-      const tag = { user: 'USER', say: e.who, action: `${e.who} ▸`, error: `${e.who} ✕`, result: `${e.who} ✓`, handoff: 'KEY', delegate: `${e.who} →` }[e.kind];
-      const limit = e.kind === 'user' || e.kind === 'result' ? 1500 : e.kind === 'say' ? 700 : 220;
-      return `- **${tag}**: ${clip(e.text, limit)}`;
-    };
+    const head = this.digest ? `Summary of earlier work (compressed locally):\n${this.digest}\n\nRecent activity:\n` : '';
+    const budget = maxChars - head.length;
+    const start = this.digest ? this.digestUpto : 0;
     const lines: string[] = [];
     let size = 0;
-    for (let i = this.entries.length - 1; i >= 0; i--) {
-      const line = fmt(this.entries[i]);
-      if (size + line.length > maxChars) {
-        lines.push(`- … ${i + 1} earlier entries omitted (ask for the full mission log if you need them)`);
+    for (let i = this.entries.length - 1; i >= start; i--) {
+      const line = this.line(this.entries[i]);
+      if (size + line.length > budget) {
+        lines.push(`- … ${i + 1 - start} earlier entries omitted (ask for the full mission log if you need them)`);
         break;
       }
       lines.push(line);
       size += line.length + 1;
     }
-    return lines.reverse().join('\n');
+    return head + lines.reverse().join('\n');
   }
 
-  /** The full log as text (for the advisor's mission_log tool). */
+  /** The full log as text (for the advisor's mission_log tool), uncompressed. */
   full(maxChars = 60000): string {
-    return this.brief(maxChars);
+    const lines = this.entries.map((e) => this.line(e));
+    let out = lines.join('\n');
+    if (out.length > maxChars) out = '… (older entries omitted)\n' + out.slice(out.length - maxChars);
+    return out;
   }
 }
 
