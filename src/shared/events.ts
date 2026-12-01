@@ -70,7 +70,13 @@ export type HudEvent =
   /** Who is on the crew, who's working, and how much usage each has left. */
   | { kind: 'crew'; members: CrewStatus[]; activeId: string | null; mode: CrewMode }
   /** Work moved from one model to another (failover). */
-  | { kind: 'handoff'; from: string; to: string; reason: string };
+  | { kind: 'handoff'; from: string; to: string; reason: string }
+  /** A task was given (from the desktop or the phone). */
+  | { kind: 'operator'; text: string; source: 'desktop' | 'phone' }
+  /** Phone Link status changed (e.g. a phone connected). */
+  | { kind: 'remote'; clients: number }
+  /** The active project changed (e.g. switched from the phone). */
+  | { kind: 'project'; activeProjectId: string };
 
 export type PermissionDecision = 'allow' | 'allow_always' | 'deny';
 
@@ -137,6 +143,29 @@ export interface AppSettings {
   /** Every project (a star system in the galaxy view), each with its own folder and crew. */
   projects: ProjectInfo[];
   activeProjectId: string;
+  /** Phone Link: serve the phone remote on this computer's network. */
+  remoteEnabled: boolean;
+  remotePort: number;
+  /** Pairing key a phone needs (secret). */
+  remoteToken: string;
+  /** Optional ntfy.sh topic for phone alerts ('' = off). */
+  ntfyTopic: string;
+}
+
+export interface RemoteUrl {
+  kind: 'tailscale' | 'lan' | 'local';
+  label: string;
+  /** Includes the pairing key in the #fragment (never sent to servers). */
+  url: string;
+}
+
+export interface RemoteInfo {
+  enabled: boolean;
+  port: number;
+  urls: RemoteUrl[];
+  clients: number;
+  ntfyTopic: string;
+  error?: string;
 }
 
 /** A project = one folder + its own crew. The active one is mirrored into the top-level settings. */
@@ -151,7 +180,7 @@ export interface ProjectInfo {
   lastUsed: number;
 }
 
-export type SecretField = 'apiKey' | 'openaiKey' | 'deepseekKey' | 'localToken';
+export type SecretField = 'apiKey' | 'openaiKey' | 'deepseekKey' | 'localToken' | 'remoteToken';
 
 export interface PublicSettings extends Omit<AppSettings, SecretField> {
   hasApiKey: boolean;
@@ -240,6 +269,13 @@ export interface KeyApi {
   /** Add a project: asks for a folder when `cwd` is omitted. Copies the current crew. */
   addProject(cwd?: string): Promise<PublicSettings | null>;
   removeProject(id: string): Promise<PublicSettings>;
+  /** Phone Link */
+  getRemoteInfo(): Promise<RemoteInfo>;
+  setRemote(enabled: boolean): Promise<RemoteInfo>;
+  /** New pairing key: every paired phone must scan again. */
+  resetRemoteKey(): Promise<RemoteInfo>;
+  setNtfyTopic(topic: string): Promise<RemoteInfo>;
+  testNtfy(): Promise<{ ok: boolean; error?: string }>;
   onEvent(cb: (e: HudEvent) => void): () => void;
   platform: string;
 }

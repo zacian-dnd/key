@@ -6,7 +6,9 @@ import { addProject, loadSettings, removeProject, saveSettings, selectProject, t
 import { fixPathFromLoginShell } from './shellEnv';
 import { checkClaudeLogin, listLocalModels } from './providers';
 import { chatgptLogin, checkChatgptLogin } from './codex';
-import { type AppSettings, type HudEvent, type PermissionDecision } from '../shared/events';
+import { type AppSettings, type HudEvent, type PermissionDecision, type RemoteInfo } from '../shared/events';
+import { newPairingKey, RemoteServer, remoteUrls, sendNtfy } from './remote';
+import { inputSummary } from '../renderer/hud/format';
 import { sanitizeCrew } from '../shared/crew';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -14,12 +16,139 @@ let win: BrowserWindow | null = null;
 
 fixPathFromLoginShell();
 
+// set once the Phone Link server exists (send() can run before that)
+let remoteRef: RemoteServer | null = null;
+
 function send(e: HudEvent): void {
   if (win && !win.isDestroyed()) win.webContents.send('key:event', e);
+  remoteRef?.relay(e);
+  if (e.kind === 'status') remoteRef?.broadcastState(e.state === 'running' || e.state === 'waiting');
+  alert(e);
+}
+
+// ---------------------------------------------------------------- phone alerts (optional, ntfy.sh)
+
+function alert(e: HudEvent): void {
+  const s = loadSettings();
+  if (!s.ntfyTopic) return;
+  const click = s.remoteEnabled ? remoteUrls(s.remotePort, '')[0]?.url.replace(/#k=$/, '') : undefined;
+  const fire = (title: string, msg: string, priority: number, tags: string) =>
+    void sendNtfy(s.ntfyTopic, title, msg, { priority, tags, click }).catch(() => {});
+  if (e.kind === 'permission_request') {
+    const what = inputSummary(e.toolName, e.input).replace(/\s+/g, ' ').slice(0, 70);
+    fire('KEY needs your approval', `${e.toolName}${what ? ': ' + what : ''}`, 4, 'warning');
+  } else if (e.kind === 'result') {
+    fire(e.success ? 'Mission complete' : 'Mission failed', e.success ? 'Open KEY to read the report.' : 'Open KEY for details.', 3, e.success ? 'white_check_mark' : 'x');
+  } else if (e.kind === 'handoff') {
+    fire('Crew handoff', `${e.from} is ${e.reason}; ${e.to} took over.`, 2, 'arrows_counterclockwise');
+  }
 }
 
 const PROVIDER_IDS = ['anthropic', 'claude-plan', 'openai', 'chatgpt', 'deepseek', 'local'];
 const crew = new Orchestrator(send);
+
+/** One way in for every task, from the desktop or the phone. */
+function startTask(prompt: string, source: 'desktop' | 'phone'): void {
+  if (crew.running) {
+    send({ kind: 'error', message: 'A task is already running. Stop it first or wait for it to finish.' });
+    return;
+  }
+  const s = loadSettings();
+  if (!s.activeProjectId) {
+    send({ kind: 'error', message: 'Your galaxy is empty. Add a star system (a project folder) first: GALAXY → + NEW STAR SYSTEM.' });
+    return;
+  }
+  send({ kind: 'operator', text: prompt, source });
+  // Don't await: events stream back over 'key:event'.
+  void crew.runTask(prompt, s);
+}
+
+function answer(requestId: string, d: PermissionDecision): void {
+  crew.respondPermission(requestId, d);
+  // close the prompt on every other screen (desktop or phone)
+  send({ kind: 'permission_cancelled', requestId });
+}
+
+// ---------------------------------------------------------------- Phone Link
+
+const remote: RemoteServer = new RemoteServer(path.join(here, '../renderer'), {
+  runTask: (prompt) => startTask(prompt, 'phone'),
+  stop: () => void crew.stop(),
+  respond: answer,
+  selectProject: async (id) => {
+    switched(selectProject(id));
+    send({ kind: 'project', activeProjectId: id });
+  },
+  newSession: () => {
+    crew.newSession();
+    remote.clearHistory();
+    send({ kind: 'notice', message: 'New session started from the phone' });
+  },
+  refreshUsage: () => void crew.refreshUsage(loadSettings()),
+  state: () => {
+    const s = loadSettings();
+    return { projects: s.projects.map((p) => ({ id: p.id, name: p.name, cwd: p.cwd })), activeProjectId: s.activeProjectId, running: crew.running };
+  },
+  onClients: (n) => {
+    if (win && !win.isDestroyed()) win.webContents.send('key:event', { kind: 'remote', clients: n } satisfies HudEvent);
+  },
+});
+
+remoteRef = remote;
+
+function remoteInfo(error?: string): RemoteInfo {
+  const s = loadSettings();
+  return {
+    enabled: remote.running,
+    port: s.remotePort,
+    urls: remote.running ? remoteUrls(s.remotePort, s.remoteToken) : [],
+    clients: remote.clientCount,
+    ntfyTopic: s.ntfyTopic,
+    ...(error ? { error } : {}),
+  };
+}
+
+async function startRemote(): Promise<RemoteInfo> {
+  let s = loadSettings();
+  if (!s.remoteToken) s = saveSettings({ remoteToken: newPairingKey() });
+  try {
+    await remote.start(s.remotePort, s.remoteToken);
+    saveSettings({ remoteEnabled: true });
+    return remoteInfo();
+  } catch (e) {
+    const msg = e instanceof Error && /EADDRINUSE/.test(e.message) ? `Port ${s.remotePort} is already in use by another app.` : String(e instanceof Error ? e.message : e);
+    return remoteInfo(msg);
+  }
+}
+
+ipcMain.handle('key:getRemoteInfo', () => remoteInfo());
+ipcMain.handle('key:setRemote', async (_e, enabled: boolean) => {
+  if (enabled) return startRemote();
+  await remote.stop();
+  saveSettings({ remoteEnabled: false });
+  return remoteInfo();
+});
+ipcMain.handle('key:resetRemoteKey', () => {
+  const s = saveSettings({ remoteToken: newPairingKey() });
+  if (remote.running) remote.rotate(s.remoteToken);
+  return remoteInfo();
+});
+ipcMain.handle('key:setNtfyTopic', (_e, topic: string) => {
+  const t = String(topic ?? '').trim();
+  if (t && !/^[\w-]{6,64}$/.test(t)) return remoteInfo('Topic: 6–64 letters, numbers, - or _.');
+  saveSettings({ ntfyTopic: t });
+  return remoteInfo();
+});
+ipcMain.handle('key:testNtfy', async () => {
+  const s = loadSettings();
+  if (!s.ntfyTopic) return { ok: false, error: 'Set a topic first.' };
+  try {
+    await sendNtfy(s.ntfyTopic, 'KEY', 'Phone alerts are working.', { tags: 'rocket' });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+});
 crew.setProject(loadSettings().activeProjectId);
 
 function createWindow(): void {
@@ -94,13 +223,7 @@ ipcMain.handle('key:chooseFolder', async () => {
 });
 ipcMain.handle('key:runTask', (_e, prompt: string) => {
   if (typeof prompt !== 'string' || !prompt.trim()) return;
-  const s = loadSettings();
-  if (!s.activeProjectId) {
-    send({ kind: 'error', message: 'Your galaxy is empty. Add a star system (a project folder) first: GALAXY → + NEW STAR SYSTEM.' });
-    return;
-  }
-  // Don't await: events stream back over 'key:event'.
-  void crew.runTask(prompt.trim(), s);
+  startTask(prompt.trim(), 'desktop');
 });
 ipcMain.handle('key:stop', () => crew.stop());
 ipcMain.handle('key:newSession', () => crew.newSession());
@@ -144,13 +267,12 @@ ipcMain.handle('key:listLocalModels', (_e, baseUrl: string, token?: string) =>
 ipcMain.handle('key:checkClaudeLogin', () => checkClaudeLogin(loadSettings()));
 ipcMain.handle('key:checkChatgptLogin', () => checkChatgptLogin());
 ipcMain.handle('key:chatgptLogin', () => chatgptLogin(send));
-ipcMain.handle('key:respondPermission', (_e, requestId: string, decision: PermissionDecision) =>
-  crew.respondPermission(requestId, decision),
-);
+ipcMain.handle('key:respondPermission', (_e, requestId: string, decision: PermissionDecision) => answer(requestId, decision));
 
 app.setName('KEY');
 app.whenReady().then(() => {
   createWindow();
+  if (loadSettings().remoteEnabled) void startRemote();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -158,5 +280,6 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   void crew.stop();
+  void remote.stop();
   if (process.platform !== 'darwin') app.quit();
 });

@@ -13,7 +13,7 @@ import { esc, inputSummary } from './format';
 
 const root = () => document.getElementById('modal-root')!;
 
-function open(html: string, cls = ''): { el: HTMLDivElement; close: () => void } {
+export function openModal(html: string, cls = ""): { el: HTMLDivElement; close: () => void } {
   // (cls may include 'wide' for the settings screen)
   const back = document.createElement('div');
   back.className = 'modal-backdrop';
@@ -85,7 +85,7 @@ export class PermissionPrompter {
     const summary = inputSummary(req.toolName, req.input);
     const diff = diffPreview(req.input);
     const desc = typeof req.input.description === 'string' ? req.input.description : req.description;
-    const { el, close } = open(
+    const { el, close } = openModal(
       `<h3>AUTHORIZATION REQUIRED</h3>
        <p class="lead">${esc(req.title ?? 'KEY wants to use a tool that needs your approval.')}</p>
        <div class="tool-name">${esc(req.toolName)}</div>
@@ -154,7 +154,7 @@ export function openSettings(
       : 'Create one at console.anthropic.com → API Keys. Stored encrypted on this computer only.';
   const claudeModelOptions = MODELS.map((m) => `<option value="${m.id}" ${m.id === s.model ? 'selected' : ''}>${m.label}</option>`).join('');
 
-  const { el, close } = open(`
+  const { el, close } = openModal(`
     <h3>${opts.welcome ? 'WELCOME, OPERATOR' : 'SYSTEM CONFIGURATION'}</h3>
     <p class="lead">${
       opts.welcome

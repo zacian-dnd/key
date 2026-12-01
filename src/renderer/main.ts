@@ -29,6 +29,7 @@ import { Universe } from './scene/universe';
 import { PROVIDER_COLORS } from './scene/procedural';
 import { loadModels } from './scene/models';
 import { renderStation, type StationCtx } from './hud/station';
+import { openPhoneLink } from './hud/phone';
 import type { SeatRef } from './scene/bridge';
 
 // ------------------------------------------------------------------ setup
@@ -647,6 +648,23 @@ function handle(e: HudEvent): void {
       sfx.alert();
       return;
     }
+    case 'operator':
+      addFeed(feedEl('user', `<div class="who">OPERATOR${e.source === 'phone' ? ' · 📱 PHONE' : ''}</div>${esc(e.text)}`));
+      if (e.source === 'phone') sfx.engage();
+      return;
+    case 'remote':
+      phoneClients = e.clients;
+      renderPhoneButton();
+      return;
+    case 'project':
+      void (async () => {
+        settings = await api.getSettings();
+        applySettings();
+        resetMap();
+        feed.innerHTML = '';
+        addFeed(feedEl('think', `📱 SWITCHED TO ${esc(activeProject()?.name.toUpperCase() ?? '')} FROM THE PHONE`));
+      })();
+      return;
     case 'notice':
       addFeed(feedEl('think', esc(e.message.toUpperCase().slice(0, 140))));
       return;
@@ -696,7 +714,8 @@ function submit(): void {
   mode = 'live';
   promptEl.value = '';
   autosize();
-  addFeed(feedEl('user', `<div class="who">OPERATOR</div>${esc(text)}`));
+  // the task appears in the feed when KEY echoes it back (so the phone sees it too)
+  if (api.platform === 'browser') addFeed(feedEl('user', `<div class="who">OPERATOR</div>${esc(text)}`));
   sfx.engage();
   setStatus('running');
   void api.runTask(text);
@@ -783,6 +802,28 @@ $('btn-voice').addEventListener('click', async () => {
   if (settings.voice) speak('Voice systems online.');
 });
 $('btn-settings').addEventListener('click', () => showSettings(false));
+
+// ---- Phone Link
+let phoneClients = 0;
+let phoneOn = false;
+function renderPhoneButton(): void {
+  const b = $('btn-phone');
+  b.classList.toggle('on', phoneOn);
+  b.textContent = phoneClients ? `PHONE · ${phoneClients}` : 'PHONE';
+  b.title = phoneOn ? `Phone Link on · ${phoneClients} phone${phoneClients === 1 ? '' : 's'} connected` : 'Control KEY from your phone';
+}
+$('btn-phone').addEventListener('click', () =>
+  openPhoneLink(api, (info) => {
+    phoneOn = info.enabled;
+    phoneClients = info.clients;
+    renderPhoneButton();
+  }),
+);
+void api.getRemoteInfo().then((i) => {
+  phoneOn = i.enabled;
+  phoneClients = i.clients;
+  renderPhoneButton();
+});
 
 promptEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {

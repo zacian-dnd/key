@@ -13,7 +13,7 @@ function newProjectId(): string {
   return 'p_' + Math.random().toString(36).slice(2, 9);
 }
 
-const SECRET_FIELDS: SecretField[] = ['apiKey', 'openaiKey', 'deepseekKey', 'localToken'];
+const SECRET_FIELDS: SecretField[] = ['apiKey', 'openaiKey', 'deepseekKey', 'localToken', 'remoteToken'];
 const PROVIDER_IDS: ProviderId[] = ['anthropic', 'claude-plan', 'openai', 'chatgpt', 'deepseek', 'local'];
 
 type Plain = Omit<AppSettings, SecretField>;
@@ -44,6 +44,9 @@ const DEFAULTS: Plain = {
   failover: true,
   projects: [],
   activeProjectId: '',
+  remoteEnabled: false,
+  remotePort: 7420,
+  ntfyTopic: '',
 };
 
 function file(): string {
@@ -89,6 +92,9 @@ export function loadSettings(): AppSettings {
     failover: st.failover ?? DEFAULTS.failover,
     projects: [],
     activeProjectId: '',
+    remoteEnabled: st.remoteEnabled ?? false,
+    remotePort: Number(st.remotePort) > 1023 && Number(st.remotePort) < 65536 ? Number(st.remotePort) : 7420,
+    ntfyTopic: typeof st.ntfyTopic === 'string' ? st.ntfyTopic : '',
     ...secrets,
   };
   // First run on a version with crews: start with the engine that was already set up.
@@ -225,7 +231,7 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
 }
 
 export function toPublic(s: AppSettings): PublicSettings {
-  const { apiKey, openaiKey, deepseekKey, localToken, ...rest } = s;
+  const { apiKey, openaiKey, deepseekKey, localToken, remoteToken: _rt, ...rest } = s;
   return {
     ...rest,
     hasApiKey: Boolean(apiKey),

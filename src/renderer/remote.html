@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'" />
+    <meta name="theme-color" content="#02060b" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="KEY" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./remote-icon.png" />
+    <title>KEY Remote</title>
+  </head>
+  <body>
+    <header class="r-top">
+      <div class="r-brand"><span class="r-logo">◎</span> KEY</div>
+      <select id="r-system" aria-label="Star system"></select>
+      <div class="r-status" id="r-status"><span class="dot"></span><span id="r-status-text">CONNECTING</span></div>
+    </header>
+
+    <div id="r-unpaired" class="r-unpaired" hidden>
+      <div class="r-unpaired-title">NOT PAIRED</div>
+      <p>On your computer, open <strong>KEY → PHONE</strong>, turn Phone Link on and scan the QR code with this phone's camera.</p>
+    </div>
+
+    <main id="r-main">
+      <section class="r-crew" id="r-crew"></section>
+      <section class="r-radar-wrap">
+        <canvas id="r-radar"></canvas>
+        <div class="r-radar-label" id="r-radar-label">—</div>
+      </section>
+      <section id="r-approvals"></section>
+      <section class="r-feed" id="r-feed"></section>
+    </main>
+
+    <footer class="r-cmd">
+      <div class="r-cmd-tools">
+        <button id="r-new" type="button">NEW SESSION</button>
+        <button id="r-usage" type="button">↻ USAGE</button>
+        <span id="r-conn"></span>
+      </div>
+      <div class="r-cmd-box">
+        <textarea id="r-prompt" rows="1" placeholder="Give KEY a mission…" enterkeyhint="send"></textarea>
+        <button id="r-send" class="r-engage" type="button">ENGAGE</button>
+        <button id="r-stop" class="r-abort" type="button" hidden>ABORT</button>
+      </div>
+    </footer>
+
+    <script type="module" src="./remote.ts"></script>
+  </body>
+</html>

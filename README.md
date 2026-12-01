@@ -91,6 +91,23 @@ KEY runs OpenAI's **Codex** engine, which signs in on OpenAI's own page: **CONFI
 
 Choose a model that's good at tool use with 32k+ context (Qwen3-Coder, GPT-OSS, Devstral…). Small models often struggle with multi-step agent work. Web search isn't available with local models or DeepSeek; everything else (reading, editing, running commands, subagents) works through the same engine.
 
+## Phone Link — control KEY from your phone
+
+Give new missions, approve actions and watch your crew from your phone, even when you're out.
+
+<img src="docs/phone.png" alt="KEY on a phone" width="280" />
+
+1. In KEY click **PHONE** (top bar) and switch Phone Link **on**.
+2. Scan the QR code with your phone's camera and open the link. Use your browser's **Add to Home Screen** to get a KEY app icon.
+3. **Away from home:** install the free [Tailscale](https://tailscale.com/download) app on your computer *and* your phone, signed in with the same account. KEY then shows a green **"works anywhere"** QR code. Tailscale is an encrypted private network, so KEY is never exposed to the open internet. (Without Tailscale the phone needs to be on the same Wi-Fi.)
+
+On the phone you get the live feed, your crew with usage left, a radar of the solar system with ships flying to tool planets, big **ALLOW / DENY** buttons for approvals (answer on either device; the other one closes), and **ENGAGE / ABORT** plus star-system switching.
+
+- The QR code holds a secret pairing key; only paired phones can connect, and repeated wrong keys get locked out. **UNPAIR ALL PHONES** issues a new key.
+- The first time, macOS or Windows may ask whether KEY may accept incoming network connections: allow it.
+- KEY (and the computer) need to stay running and awake while you're away.
+- **Optional alerts:** enter a long, random topic name under *Phone alerts*, install the free [ntfy](https://ntfy.sh) app and subscribe to the same topic to get a notification when KEY needs approval or finishes a mission. The short alert text passes through ntfy.sh.
+
 ## Using KEY
 
 | Action | How |
@@ -144,6 +161,8 @@ src/
                  served over MCP on 127.0.0.1 with a per-run token
     mission.ts   shared mission log + cross-engine instruction files
     usage.ts     plan % left (Claude, ChatGPT), DeepSeek balance, OUT marks
+    remote.ts    Phone Link: serves the phone remote, relays live events,
+                 pairing-key auth with lockout, optional ntfy alerts
     agent.ts     Claude Code engine runner (Claude Agent SDK)
     codex.ts     OpenAI Codex engine runner (Codex SDK), ChatGPT sign-in
     env.ts       per-provider engine environment (Anthropic, Claude plan,
@@ -158,6 +177,7 @@ src/
                  bridge interior, warp transitions; models.ts loads Blender models
     hud/         panels, modals, sound effects
     demo.ts      scripted demo mission
+    remote.html  the phone remote (remote.ts / remote.css)
 ```
 
 The SDK ships a native `claude` engine binary per platform; `electron-builder.yml` unpacks it from the app archive and `agent.ts` points the SDK at it in packaged builds.

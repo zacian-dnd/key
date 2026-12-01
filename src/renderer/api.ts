@@ -34,6 +34,9 @@ export function getApi(): KeyApi {
       { id: 'p_shop', name: 'nebula-shop', cwd: '/Users/you/projects/nebula-shop', crew: [], advisorId: null, crewMode: 'single', failover: true, lastUsed: 0 },
     ],
     activeProjectId: 'p_aurora',
+    remoteEnabled: false,
+    remotePort: 7420,
+    ntfyTopic: '',
     hasApiKey: false,
     hasOpenaiKey: false,
     hasDeepseekKey: false,
@@ -45,7 +48,7 @@ export function getApi(): KeyApi {
     platform: 'browser',
     getSettings: async () => settings,
     saveSettings: async (patch) => {
-      const { apiKey, openaiKey, deepseekKey, localToken, ...rest } = patch;
+      const { apiKey, openaiKey, deepseekKey, localToken, remoteToken: _rt, ...rest } = patch;
       settings = {
         ...settings,
         ...rest,
@@ -74,6 +77,11 @@ export function getApi(): KeyApi {
       return settings;
     },
     addProject: async () => null,
+    getRemoteInfo: async () => ({ enabled: false, port: 7420, urls: [], clients: 0, ntfyTopic: '', error: 'Phone Link needs the desktop app.' }),
+    setRemote: async () => ({ enabled: false, port: 7420, urls: [], clients: 0, ntfyTopic: '', error: 'Phone Link needs the desktop app.' }),
+    resetRemoteKey: async () => ({ enabled: false, port: 7420, urls: [], clients: 0, ntfyTopic: '' }),
+    setNtfyTopic: async () => ({ enabled: false, port: 7420, urls: [], clients: 0, ntfyTopic: '' }),
+    testNtfy: async () => ({ ok: false, error: 'Needs the desktop app.' }),
     removeProject: async () => settings,
     onEvent: (cb) => {
       listeners.add(cb);

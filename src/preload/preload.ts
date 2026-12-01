@@ -18,6 +18,11 @@ const api: KeyApi = {
   selectProject: (id: string) => ipcRenderer.invoke('key:selectProject', id),
   addProject: (cwd?: string) => ipcRenderer.invoke('key:addProject', cwd),
   removeProject: (id: string) => ipcRenderer.invoke('key:removeProject', id),
+  getRemoteInfo: () => ipcRenderer.invoke('key:getRemoteInfo'),
+  setRemote: (enabled: boolean) => ipcRenderer.invoke('key:setRemote', enabled),
+  resetRemoteKey: () => ipcRenderer.invoke('key:resetRemoteKey'),
+  setNtfyTopic: (topic: string) => ipcRenderer.invoke('key:setNtfyTopic', topic),
+  testNtfy: () => ipcRenderer.invoke('key:testNtfy'),
   onEvent: (cb: (e: HudEvent) => void) => {
     const listener = (_e: IpcRendererEvent, ev: HudEvent) => cb(ev);
     ipcRenderer.on('key:event', listener);
