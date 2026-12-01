@@ -50,14 +50,17 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Intel Macs: swap the bundled Claude engine for the x64 build.
-      - name: Install engine for target arch
+      # Intel Macs: swap the bundled Claude and Codex engines for their x64 builds.
+      - name: Install engines for target arch
         if: matrix.engine
         shell: bash
         run: |
           VER=$(node -p "require('./node_modules/@anthropic-ai/claude-agent-sdk/package.json').version")
-          npm install --no-save --force "@anthropic-ai/claude-agent-sdk-${{ matrix.engine }}@$VER"
-          rm -rf "node_modules/@anthropic-ai/claude-agent-sdk-${{ matrix.drop }}"
+          CVER=$(node -p "require('./node_modules/@openai/codex/package.json').version")
+          npm install --no-save --force \
+            "@anthropic-ai/claude-agent-sdk-${{ matrix.engine }}@$VER" \
+            "@openai/codex-${{ matrix.engine }}@npm:@openai/codex@$CVER-${{ matrix.engine }}"
+          rm -rf "node_modules/@anthropic-ai/claude-agent-sdk-${{ matrix.drop }}" "node_modules/@openai/codex-${{ matrix.drop }}"
       - run: npm run build
       - run: npx electron-builder ${{ matrix.args }} --publish never
         env:

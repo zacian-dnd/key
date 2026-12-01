@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AppSettings, ProviderId, PublicSettings, SecretField } from '../shared/events';
 
-const SECRET_FIELDS: SecretField[] = ['apiKey', 'deepseekKey', 'localToken'];
-const PROVIDER_IDS: ProviderId[] = ['anthropic', 'claude-plan', 'deepseek', 'local'];
+const SECRET_FIELDS: SecretField[] = ['apiKey', 'openaiKey', 'deepseekKey', 'localToken'];
+const PROVIDER_IDS: ProviderId[] = ['anthropic', 'claude-plan', 'openai', 'chatgpt', 'deepseek', 'local'];
 
 type Plain = Omit<AppSettings, SecretField>;
 
@@ -22,6 +22,7 @@ interface StoredSettings extends Partial<Plain> {
 const DEFAULTS: Plain = {
   provider: 'anthropic',
   model: 'claude-opus-5-5',
+  openaiModel: '',
   deepseekModel: 'deepseek-v4-pro',
   localBaseUrl: 'http://localhost:11434',
   localModel: '',
@@ -60,6 +61,7 @@ export function loadSettings(): AppSettings {
   cache = {
     provider: st.provider && PROVIDER_IDS.includes(st.provider) ? st.provider : DEFAULTS.provider,
     model: st.model || DEFAULTS.model,
+    openaiModel: st.openaiModel ?? DEFAULTS.openaiModel,
     deepseekModel: st.deepseekModel || DEFAULTS.deepseekModel,
     localBaseUrl: st.localBaseUrl || DEFAULTS.localBaseUrl,
     localModel: st.localModel ?? DEFAULTS.localModel,
@@ -95,10 +97,11 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
 }
 
 export function toPublic(s: AppSettings): PublicSettings {
-  const { apiKey, deepseekKey, localToken, ...rest } = s;
+  const { apiKey, openaiKey, deepseekKey, localToken, ...rest } = s;
   return {
     ...rest,
     hasApiKey: Boolean(apiKey),
+    hasOpenaiKey: Boolean(openaiKey),
     hasDeepseekKey: Boolean(deepseekKey),
     hasLocalToken: Boolean(localToken),
     envApiKey: Boolean(process.env.ANTHROPIC_API_KEY),

@@ -7,6 +7,8 @@ const base: AppSettings = {
   provider: 'anthropic',
   apiKey: 'sk-ant-saved',
   model: 'claude-opus-5-5',
+  openaiKey: 'sk-openai',
+  openaiModel: '',
   deepseekKey: 'sk-deepseek',
   deepseekModel: 'deepseek-v4-pro',
   localBaseUrl: 'http://localhost:11434/v1/',

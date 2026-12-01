@@ -1164,6 +1164,9 @@ code {
 .ok-text {
   color: var(--green) !important;
 }
+.status-line a {
+  color: var(--cyan);
+}
 .status-line.bad {
   color: var(--amber);
 }

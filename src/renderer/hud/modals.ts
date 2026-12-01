@@ -134,6 +134,8 @@ const MODE_INFO: Record<string, string> = {
 const PROVIDER_BLURB: Record<ProviderId, string> = {
   anthropic: 'Pay-as-you-go with an Anthropic API key.',
   'claude-plan': 'Use your Claude Pro or Max subscription.',
+  openai: 'OpenAI models on the Codex engine, pay-as-you-go.',
+  chatgpt: 'Use your ChatGPT Plus or Pro plan via Codex.',
   deepseek: 'DeepSeek models through their Anthropic-compatible API.',
   local: 'Run open models on your own computer. Free and private.',
 };
@@ -199,6 +201,36 @@ export function openSettings(
       </div>
     </section>
 
+    <section data-for="openai">
+      <div class="field">
+        <label for="f-oa-key">OPENAI API KEY</label>
+        <input id="f-oa-key" type="password" placeholder="${s.hasOpenaiKey ? '•••••••••••••••• (saved)' : 'sk-…'}" autocomplete="off" spellcheck="false" />
+        <span class="hint">${
+          s.hasOpenaiKey ? 'A key is saved (encrypted). Leave blank to keep it.' : 'Create one at platform.openai.com → API keys. Stored encrypted on this computer only.'
+        }</span>
+      </div>
+    </section>
+
+    <section data-for="chatgpt">
+      <div class="note">
+        KEY runs OpenAI’s <strong>Codex</strong> engine, which signs in with your ChatGPT account on <strong>OpenAI’s own sign-in page</strong>. Codex keeps the login; KEY never sees your password or tokens.
+        Tasks count toward your ChatGPT plan’s Codex usage limits.
+      </div>
+      <div class="row status-row">
+        <button class="btn primary" id="f-gpt-login">SIGN IN WITH CHATGPT</button>
+        <button class="btn" id="f-gpt-check">CHECK SIGN-IN</button>
+      </div>
+      <div class="status-line" id="f-gpt-status"></div>
+    </section>
+
+    <section data-for="openai chatgpt">
+      <div class="field">
+        <label for="f-oa-model">MODEL <span class="opt">(optional)</span></label>
+        <input id="f-oa-model" type="text" value="${esc(s.openaiModel)}" spellcheck="false" placeholder="Leave blank for Codex’s default model" />
+        <span class="hint warn-text">The Codex engine can’t pause to ask permission. Instead it’s sandboxed: <em>Ask before acting</em> and <em>Auto-accept edits</em> let it change files only inside the working folder, with no network; <em>Plan only</em> is read-only; <em>Full autonomy</em> removes the sandbox.</span>
+      </div>
+    </section>
+
     <section data-for="deepseek">
       <div class="field">
         <label for="f-ds-key">DEEPSEEK API KEY</label>
@@ -211,7 +243,7 @@ export function openSettings(
         <label for="f-ds-model">DEEPSEEK MODEL</label>
         <input id="f-ds-model" type="text" list="f-ds-models" value="${esc(s.deepseekModel)}" spellcheck="false" />
         <datalist id="f-ds-models">${DEEPSEEK_MODELS.map((m) => `<option value="${m}">`).join('')}</datalist>
-        <span class="hint">Type any model name DeepSeek lists if theirs have changed. Web search isn’t available with DeepSeek; usage is billed by DeepSeek.</span>
+        <span class="hint">Type any model name DeepSeek lists if theirs have changed. Web search isn’t available with DeepSeek. The HUD shows your <strong>live spend</strong>, read from your DeepSeek balance.</span>
       </div>
     </section>
 
@@ -292,6 +324,26 @@ export function openSettings(
     line.textContent = (r.signedIn ? '✓ ' : '✕ ') + r.detail;
   });
 
+  // ChatGPT sign-in through Codex's own flow
+  const gptStatus = (r: { signedIn: boolean; detail: string }) => {
+    const line = $('f-gpt-status');
+    line.className = 'status-line ' + (r.signedIn ? 'ok' : 'bad');
+    line.textContent = (r.signedIn ? '✓ ' : '✕ ') + r.detail;
+  };
+  $('f-gpt-check').addEventListener('click', async () => {
+    $('f-gpt-status').className = 'status-line';
+    $('f-gpt-status').textContent = 'Asking Codex…';
+    gptStatus(await api.checkChatgptLogin());
+  });
+  $('f-gpt-login').addEventListener('click', async () => {
+    const btn = $<HTMLButtonElement>('f-gpt-login');
+    btn.disabled = true;
+    $('f-gpt-status').className = 'status-line';
+    $('f-gpt-status').textContent = 'Finish signing in on the OpenAI page that just opened in your browser…';
+    gptStatus(await api.chatgptLogin());
+    btn.disabled = false;
+  });
+
   // local model presets + detection
   el.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((b) =>
     b.addEventListener('click', () => {
@@ -341,6 +393,8 @@ export function openSettings(
       provider,
       ...(val('f-key') ? { apiKey: val('f-key') } : {}),
       ...(val('f-ds-key') ? { deepseekKey: val('f-ds-key') } : {}),
+      ...(val('f-oa-key') ? { openaiKey: val('f-oa-key') } : {}),
+      openaiModel: val('f-oa-model'),
       ...(val('f-local-token') ? { localToken: val('f-local-token') } : {}),
       ...(cwd && cwd !== s.cwd ? { cwd } : {}),
       model: $<HTMLSelectElement>('f-model').value,

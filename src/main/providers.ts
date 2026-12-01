@@ -107,3 +107,5 @@ export async function checkClaudeLogin(s: AppSettings): Promise<ClaudeLoginStatu
     q.close();
   }
 }
+
+export { fetchDeepseekBalance, SpendMeter } from './spend';

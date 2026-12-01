@@ -109,3 +109,75 @@ export function describeLogin(info: { subscriptionType?: string; email?: string;
 export function unsupportedTools(s: Pick<AppSettings, 'provider'>): string[] {
   return s.provider === 'deepseek' || s.provider === 'local' ? ['WebSearch'] : [];
 }
+
+// ---------------------------------------------------------------- OpenAI Codex engine
+
+export type CodexSandbox = 'read-only' | 'workspace-write' | 'danger-full-access';
+
+/**
+ * Environment for the Codex engine: inherited env minus any OpenAI/Codex routing
+ * or credentials (and any Claude/Anthropic ones). The API key, when used, is
+ * passed per run through the SDK, never left in the environment.
+ */
+export function buildCodexEnv(parent: Record<string, string | undefined>): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parent)) {
+    if (v === undefined) continue;
+    if (/^(OPENAI_|CODEX_|CLAUDE|ANTHROPIC_|CCR_)/.test(k) && k !== 'CODEX_HOME') continue;
+    env[k] = v;
+  }
+  return env;
+}
+
+/**
+ * Codex can't pause mid-task to ask for approval through its SDK, so KEY's
+ * autonomy levels map onto Codex's OS-level sandbox instead.
+ */
+export function codexSafety(mode: AppSettings['permissionMode']): { sandboxMode: CodexSandbox; networkAccessEnabled: boolean } {
+  switch (mode) {
+    case 'plan':
+      return { sandboxMode: 'read-only', networkAccessEnabled: false };
+    case 'bypassPermissions':
+      return { sandboxMode: 'danger-full-access', networkAccessEnabled: true };
+    default:
+      return { sandboxMode: 'workspace-write', networkAccessEnabled: false };
+  }
+}
+
+/** Pin how Codex authenticates so a ChatGPT run can't silently fall back to API billing, or vice versa. */
+export function codexLoginMethod(provider: AppSettings['provider']): 'chatgpt' | 'api' {
+  return provider === 'chatgpt' ? 'chatgpt' : 'api';
+}
+
+/** Interpret `codex login status` output. */
+export function describeCodexLogin(output: string, exitCode: number | null): ClaudeLoginStatus {
+  const text = output.replace(/WARNING:[^\n]*\n?/g, '').trim();
+  if (exitCode === 0 && /chatgpt/i.test(text)) return { signedIn: true, detail: 'Signed in with ChatGPT' };
+  if (exitCode === 0 && /api key/i.test(text))
+    return { signedIn: false, detail: 'Codex is set up with an API key, not ChatGPT. Click SIGN IN WITH CHATGPT.' };
+  return { signedIn: false, detail: 'Not signed in with ChatGPT yet.' };
+}
+
+// ---------------------------------------------------------------- DeepSeek live spend
+
+export interface Balance {
+  currency: string;
+  total: number;
+}
+
+/** Parse DeepSeek's GET /user/balance response (amounts may be numbers or decimal strings). */
+export function parseDeepseekBalance(json: unknown): Balance | null {
+  const infos = (json as { balance_infos?: { currency?: string; total_balance?: string | number }[] })?.balance_infos;
+  if (!Array.isArray(infos) || !infos.length) return null;
+  const all = infos
+    .map((b) => ({ currency: String(b.currency ?? ''), total: Number(b.total_balance) }))
+    .filter((b) => b.currency && Number.isFinite(b.total));
+  if (!all.length) return null;
+  return all.find((b) => b.currency === 'USD' && b.total > 0) ?? all.find((b) => b.total > 0) ?? all[0];
+}
+
+/** Money spent between two balance readings, rounded to a hundredth of a cent. */
+export function spentBetween(start: Balance, now: Balance): number {
+  if (start.currency !== now.currency) return 0;
+  return Math.max(0, Math.round((start.total - now.total) * 10000) / 10000);
+}

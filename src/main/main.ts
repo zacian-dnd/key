@@ -5,7 +5,8 @@ import { AgentRunner } from './agent';
 import { loadSettings, saveSettings, toPublic } from './settings';
 import { fixPathFromLoginShell } from './shellEnv';
 import { checkClaudeLogin, listLocalModels } from './providers';
-import type { AppSettings, HudEvent, PermissionDecision } from '../shared/events';
+import { chatgptLogin, checkChatgptLogin, CodexRunner } from './codex';
+import { engineFor, type AppSettings, type HudEvent, type PermissionDecision } from '../shared/events';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let win: BrowserWindow | null = null;
@@ -17,6 +18,8 @@ function send(e: HudEvent): void {
 }
 
 const runner = new AgentRunner(send);
+const codex = new CodexRunner(send);
+const busy = () => runner.running || codex.running;
 
 function createWindow(): void {
   const isMac = process.platform === 'darwin';
@@ -53,15 +56,17 @@ function createWindow(): void {
 ipcMain.handle('key:getSettings', () => toPublic(loadSettings()));
 ipcMain.handle('key:saveSettings', (_e, patch: Partial<AppSettings>) => {
   const clean: Partial<AppSettings> = {};
-  for (const k of ['apiKey', 'deepseekKey', 'localToken'] as const) if (typeof patch[k] === 'string') clean[k] = patch[k]!.trim();
+  for (const k of ['apiKey', 'openaiKey', 'deepseekKey', 'localToken'] as const) if (typeof patch[k] === 'string') clean[k] = patch[k]!.trim();
   for (const k of ['model', 'deepseekModel', 'localBaseUrl', 'localModel'] as const)
     if (typeof patch[k] === 'string' && patch[k]!.trim()) clean[k] = patch[k]!.trim();
-  if (patch.provider && ['anthropic', 'claude-plan', 'deepseek', 'local'].includes(patch.provider)) clean.provider = patch.provider;
+  if (typeof patch.openaiModel === 'string') clean.openaiModel = patch.openaiModel.trim(); // empty = Codex default
+  if (patch.provider && ['anthropic', 'claude-plan', 'openai', 'chatgpt', 'deepseek', 'local'].includes(patch.provider)) clean.provider = patch.provider;
   if (patch.permissionMode && ['default', 'acceptEdits', 'plan', 'bypassPermissions'].includes(patch.permissionMode))
     clean.permissionMode = patch.permissionMode;
   if (typeof patch.cwd === 'string' && patch.cwd) {
     clean.cwd = patch.cwd;
     runner.newSession(); // a different folder starts a fresh conversation
+    codex.newSession();
   }
   if (typeof patch.voice === 'boolean') clean.voice = patch.voice;
   return toPublic(saveSettings(clean));
@@ -77,15 +82,26 @@ ipcMain.handle('key:chooseFolder', async () => {
 });
 ipcMain.handle('key:runTask', (_e, prompt: string) => {
   if (typeof prompt !== 'string' || !prompt.trim()) return;
+  if (busy()) {
+    send({ kind: 'error', message: 'A task is already running. Stop it first or wait for it to finish.' });
+    return;
+  }
+  const s = loadSettings();
   // Don't await: events stream back over 'key:event'.
-  void runner.run(prompt.trim(), loadSettings());
+  if (engineFor(s.provider) === 'codex') void codex.run(prompt.trim(), s);
+  else void runner.run(prompt.trim(), s);
 });
-ipcMain.handle('key:stop', () => runner.stop());
-ipcMain.handle('key:newSession', () => runner.newSession());
+ipcMain.handle('key:stop', () => Promise.all([runner.stop(), codex.stop()]));
+ipcMain.handle('key:newSession', () => {
+  runner.newSession();
+  codex.newSession();
+});
 ipcMain.handle('key:listLocalModels', (_e, baseUrl: string, token?: string) =>
   listLocalModels(String(baseUrl ?? ''), typeof token === 'string' && token ? token : loadSettings().localToken || undefined),
 );
 ipcMain.handle('key:checkClaudeLogin', () => checkClaudeLogin(loadSettings()));
+ipcMain.handle('key:checkChatgptLogin', () => checkChatgptLogin());
+ipcMain.handle('key:chatgptLogin', () => chatgptLogin(send));
 ipcMain.handle('key:respondPermission', (_e, requestId: string, decision: PermissionDecision) =>
   runner.respondPermission(requestId, decision),
 );
@@ -100,5 +116,6 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   void runner.stop();
+  void codex.stop();
   if (process.platform !== 'darwin') app.quit();
 });

@@ -2,6 +2,7 @@ import { app } from 'electron';
 import { query, type Query, type SDKMessage, type PermissionResult, type PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import { activeModel, classifyTool, ROOT_AGENT, type HudEvent, type PermissionDecision, type AppSettings, type ProviderId } from '../shared/events';
 import { buildEnv, resolveClaudeBinary, unsupportedTools } from './providers';
+import { SpendMeter } from './spend';
 
 const LOGIN_HINT =
   'KEY is set to use your Claude plan, but the Claude engine isn’t signed in. Open a terminal, run `claude`, type `/login` and sign in with your Claude account, then try again. (Need Claude Code? See code.claude.com.)';
@@ -34,9 +35,11 @@ export class AgentRunner {
   private cwd = '';
   private provider: ProviderId = 'anthropic';
   private sessionProvider: ProviderId | null = null;
+  private meter: SpendMeter;
 
   constructor(emit: Emit) {
     this.emit = emit;
+    this.meter = new SpendMeter(emit);
   }
 
   get running(): boolean {
@@ -46,6 +49,7 @@ export class AgentRunner {
   newSession(): void {
     this.sessionId = null;
     this.sessionProvider = null;
+    this.meter.reset();
   }
 
   respondPermission(requestId: string, decision: PermissionDecision): void {
@@ -93,6 +97,7 @@ export class AgentRunner {
 
     const bypass = settings.permissionMode === 'bypassPermissions';
     this.emit({ kind: 'status', state: 'running' });
+    if (settings.provider === 'deepseek') await this.meter.begin(settings.deepseekKey);
 
     try {
       const q = query({
@@ -149,6 +154,7 @@ export class AgentRunner {
       this.emit({ kind: 'error', message });
       this.emit({ kind: 'status', state: 'error', note: message });
     } finally {
+      if (settings.provider === 'deepseek') this.meter.end();
       this.active = null;
       this.abort = null;
     }
@@ -157,6 +163,15 @@ export class AgentRunner {
   private handle(msg: SDKMessage): void {
     switch (msg.type) {
       case 'system': {
+        if (msg.subtype === 'api_retry') {
+          const where = { deepseek: 'DeepSeek', local: 'the local model server' }[this.provider as string] ?? 'the API';
+          const why = msg.error_status ? `HTTP ${msg.error_status}` : msg.error === 'unknown' ? 'no connection' : msg.error;
+          this.emit({
+            kind: 'notice',
+            message: `Can't reach ${where} (${why}) · retry ${msg.attempt}/${msg.max_retries} in ${Math.round(msg.retry_delay_ms / 1000)}s`,
+          });
+          return;
+        }
         if (msg.subtype === 'init') {
           this.sessionId = msg.session_id;
           this.cwd = msg.cwd || this.cwd;

@@ -5,6 +5,7 @@ import '@fontsource/rajdhani/600.css';
 import '@fontsource/jetbrains-mono/400.css';
 import {
   activeModel,
+  engineFor,
   modelLabel,
   PROVIDERS,
   providerReady,
@@ -70,8 +71,16 @@ function respond(id: string, d: PermissionDecision): void {
 function providerInfo(): ProviderInfo {
   return PROVIDERS.find((p) => p.id === (settings?.provider ?? 'anthropic')) ?? PROVIDERS[0];
 }
+let spendCurrency = 'USD';
+let spendKnown = false;
+let spendBalance: number | undefined;
+function money(amount: number, currency: string, digits = 2): string {
+  const sym = currency === 'USD' ? '$' : currency === 'CNY' ? '¥' : currency + ' ';
+  return sym + amount.toFixed(amount > 0 && amount < 0.1 ? 4 : digits);
+}
 function costText(usd: number, billing: ProviderInfo['billing'], digits = 2): string {
   if (billing === 'api') return '$' + usd.toFixed(digits);
+  if (billing === 'metered') return money(usd, spendCurrency, digits);
   return billing === 'plan' ? 'PLAN' : billing === 'free' ? 'FREE' : 'BILLED BY PROVIDER';
 }
 
@@ -136,8 +145,15 @@ function updateTelemetry(): void {
   $('t-agents').textContent = String(opCounts.spawn ?? 0);
   $('t-tokens').textContent = fmtTokens(totals.inTok + totals.outTok);
   const billing = mode === 'demo' ? 'api' : providerInfo().billing;
-  $('t-cost').textContent = billing === 'external' ? '—' : costText(totals.cost, billing);
-  $('t-cost').title = billing === 'external' ? 'Usage is billed by the provider' : '';
+  $('t-cost').textContent = billing === 'external' || (billing === 'metered' && !spendKnown) ? '—' : costText(totals.cost, billing);
+  $('t-cost').title =
+    billing === 'external'
+      ? 'Usage is billed by the provider'
+      : billing === 'metered' && !spendKnown
+        ? 'Live cost unavailable (couldn’t read your DeepSeek balance)'
+      : billing === 'metered' && spendBalance !== undefined
+        ? `Live from your account balance (now ${money(spendBalance, spendCurrency)})`
+        : '';
   const max = Math.max(1, ...Object.values(opCounts));
   const ops: ToolOp[] = ['read', 'search', 'write', 'exec', 'fetch', 'spawn'];
   $('op-bars').innerHTML = ops
@@ -394,6 +410,7 @@ function handle(e: HudEvent): void {
     case 'result': {
       const billing = mode === 'demo' ? 'api' : providerInfo().billing;
       if (billing === 'api') totals.cost += e.costUsd;
+      const shown = billing === 'metered' && spendKnown ? ' · ' + costText(totals.cost, billing, 3) + ' so far' : '';
       totals.inTok += e.inputTokens;
       totals.outTok += e.outputTokens;
       addFeed(
@@ -401,7 +418,7 @@ function handle(e: HudEvent): void {
           'report' + (e.success ? '' : ' fail'),
           `<div class="who">${e.success ? 'MISSION REPORT' : 'MISSION FAILED'}</div><div class="stats">${fmtDuration(e.durationMs)} · ${e.turns} turns · ${fmtTokens(
             e.inputTokens + e.outputTokens,
-          )} tokens${billing === 'api' ? ' · ' + costText(e.costUsd, billing, 3) : billing === 'external' ? '' : ' · ' + costText(0, billing)}</div>`,
+          )} tokens${billing === 'api' ? ' · ' + costText(e.costUsd, billing, 3) : billing === 'external' ? '' : billing === 'metered' ? shown : ' · ' + costText(0, billing)}</div>`,
         ),
       );
       if (e.success) {
@@ -424,6 +441,21 @@ function handle(e: HudEvent): void {
       return;
     case 'permission_cancelled':
       prompter.cancel(e.requestId);
+      return;
+    case 'notice':
+      addFeed(feedEl('think', esc(e.message.toUpperCase().slice(0, 140))));
+      return;
+    case 'login_url': {
+      const line = document.getElementById('f-gpt-status');
+      if (line) line.innerHTML = `Finish signing in on OpenAI’s page in your browser… <a href="${esc(e.url)}" target="_blank" rel="noopener">Didn’t open? Click here.</a>`;
+      return;
+    }
+    case 'spend':
+      totals.cost = e.amount;
+      spendKnown = true;
+      spendCurrency = e.currency;
+      spendBalance = e.balance;
+      updateTelemetry();
       return;
   }
 }
@@ -488,6 +520,7 @@ function resetMap(): void {
   agentNames.set(ROOT_AGENT, 'KEY');
   for (const k of Object.keys(opCounts)) delete opCounts[k];
   totals = { cost: 0, inTok: 0, outTok: 0, tools: 0 };
+  spendKnown = false;
   renderTodos([]);
   renderInspector(null);
   updateTelemetry();
@@ -562,7 +595,7 @@ document.addEventListener('keydown', (e) => {
 function applySettings(): void {
   if (!settings) return;
   $('meta-engine').textContent = providerInfo().short;
-  $('meta-model').textContent = modelLabel(activeModel(settings)) || '—';
+  $('meta-model').textContent = modelLabel(activeModel(settings)) || (engineFor(settings.provider) === 'codex' ? 'Codex default' : '—');
   $('meta-mode').textContent = settings.permissionMode;
   setCwdText(settings.cwd);
   $('btn-voice').classList.toggle('on', settings.voice);

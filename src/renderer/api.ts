@@ -12,6 +12,7 @@ export function getApi(): KeyApi {
   let settings: PublicSettings = {
     provider: 'anthropic',
     model: 'claude-opus-5-5',
+    openaiModel: '',
     deepseekModel: 'deepseek-v4-pro',
     localBaseUrl: 'http://localhost:11434',
     localModel: '',
@@ -19,6 +20,7 @@ export function getApi(): KeyApi {
     cwd: '/Users/you/projects/aurora',
     voice: false,
     hasApiKey: false,
+    hasOpenaiKey: false,
     hasDeepseekKey: false,
     hasLocalToken: false,
     envApiKey: false,
@@ -28,11 +30,12 @@ export function getApi(): KeyApi {
     platform: 'browser',
     getSettings: async () => settings,
     saveSettings: async (patch) => {
-      const { apiKey, deepseekKey, localToken, ...rest } = patch;
+      const { apiKey, openaiKey, deepseekKey, localToken, ...rest } = patch;
       settings = {
         ...settings,
         ...rest,
         hasApiKey: settings.hasApiKey || Boolean(apiKey),
+        hasOpenaiKey: settings.hasOpenaiKey || Boolean(openaiKey),
         hasDeepseekKey: settings.hasDeepseekKey || Boolean(deepseekKey),
         hasLocalToken: settings.hasLocalToken || Boolean(localToken),
       };
@@ -47,6 +50,8 @@ export function getApi(): KeyApi {
     respondPermission: async () => {},
     listLocalModels: async () => ({ ok: false, models: [], error: 'Model detection needs the desktop app.' }),
     checkClaudeLogin: async () => ({ signedIn: false, detail: 'Sign-in check needs the desktop app.' }),
+    checkChatgptLogin: async () => ({ signedIn: false, detail: 'Sign-in check needs the desktop app.' }),
+    chatgptLogin: async () => ({ signedIn: false, detail: 'Signing in needs the desktop app.' }),
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);

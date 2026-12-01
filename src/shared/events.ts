@@ -58,26 +58,39 @@ export type HudEvent =
       description?: string;
       canRemember: boolean;
     }
-  | { kind: 'permission_cancelled'; requestId: string };
+  | { kind: 'permission_cancelled'; requestId: string }
+  /** Live money spent this session, measured from the provider's account balance. */
+  | { kind: 'spend'; amount: number; currency: string; balance?: number }
+  /** A non-fatal engine message (reconnecting, fallbacks...). */
+  | { kind: 'notice'; message: string }
+  /** OpenAI's sign-in page, in case Codex couldn't open the browser itself. */
+  | { kind: 'login_url'; url: string };
 
 export type PermissionDecision = 'allow' | 'allow_always' | 'deny';
 
 export type PermissionModeChoice = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
 
-export type ProviderId = 'anthropic' | 'claude-plan' | 'deepseek' | 'local';
+export type ProviderId = 'anthropic' | 'claude-plan' | 'openai' | 'chatgpt' | 'deepseek' | 'local';
+
+/** Which agent engine runs a provider: Claude Code (Agent SDK) or OpenAI Codex (Codex SDK). */
+export function engineFor(p: ProviderId): 'claude' | 'codex' {
+  return p === 'openai' || p === 'chatgpt' ? 'codex' : 'claude';
+}
 
 export interface ProviderInfo {
   id: ProviderId;
   label: string;
   short: string;
   /** How usage is paid for — drives how the HUD shows cost. */
-  billing: 'api' | 'plan' | 'external' | 'free';
+  billing: 'api' | 'plan' | 'external' | 'metered' | 'free';
 }
 
 export const PROVIDERS: ProviderInfo[] = [
   { id: 'anthropic', label: 'Anthropic API key', short: 'ANTHROPIC API', billing: 'api' },
   { id: 'claude-plan', label: 'My Claude plan (Pro / Max)', short: 'CLAUDE PLAN', billing: 'plan' },
-  { id: 'deepseek', label: 'DeepSeek', short: 'DEEPSEEK', billing: 'external' },
+  { id: 'openai', label: 'OpenAI API key', short: 'OPENAI API', billing: 'external' },
+  { id: 'chatgpt', label: 'My ChatGPT plan (Plus / Pro)', short: 'CHATGPT PLAN', billing: 'plan' },
+  { id: 'deepseek', label: 'DeepSeek', short: 'DEEPSEEK', billing: 'metered' },
   { id: 'local', label: 'Local model (Ollama, LM Studio, llama.cpp…)', short: 'LOCAL', billing: 'free' },
 ];
 
@@ -95,6 +108,10 @@ export interface AppSettings {
   apiKey: string;
   /** Claude model, used by the anthropic and claude-plan providers. */
   model: string;
+  /** OpenAI API key (provider: openai). */
+  openaiKey: string;
+  /** Codex model for openai/chatgpt; empty = Codex's default. */
+  openaiModel: string;
   deepseekKey: string;
   deepseekModel: string;
   localBaseUrl: string;
@@ -106,10 +123,11 @@ export interface AppSettings {
   voice: boolean;
 }
 
-export type SecretField = 'apiKey' | 'deepseekKey' | 'localToken';
+export type SecretField = 'apiKey' | 'openaiKey' | 'deepseekKey' | 'localToken';
 
 export interface PublicSettings extends Omit<AppSettings, SecretField> {
   hasApiKey: boolean;
+  hasOpenaiKey: boolean;
   hasDeepseekKey: boolean;
   hasLocalToken: boolean;
   envApiKey: boolean;
@@ -125,7 +143,8 @@ export const MODELS: { id: string; label: string }[] = [
 export const DEEPSEEK_MODELS = ['deepseek-v4-pro', 'deepseek-v4-flash'];
 
 /** The model a provider will actually run with these settings. */
-export function activeModel(s: Pick<AppSettings, 'provider' | 'model' | 'deepseekModel' | 'localModel'>): string {
+export function activeModel(s: Pick<AppSettings, 'provider' | 'model' | 'deepseekModel' | 'localModel' | 'openaiModel'>): string {
+  if (s.provider === 'openai' || s.provider === 'chatgpt') return s.openaiModel;
   if (s.provider === 'deepseek') return s.deepseekModel;
   if (s.provider === 'local') return s.localModel;
   return s.model;
@@ -141,7 +160,10 @@ export function providerReady(s: PublicSettings): { ok: boolean; reason?: string
     case 'anthropic':
       return s.hasApiKey || s.envApiKey ? { ok: true } : { ok: false, reason: 'Add an Anthropic API key.' };
     case 'claude-plan':
+    case 'chatgpt':
       return { ok: true };
+    case 'openai':
+      return s.hasOpenaiKey ? { ok: true } : { ok: false, reason: 'Add an OpenAI API key.' };
     case 'deepseek':
       if (!s.hasDeepseekKey) return { ok: false, reason: 'Add a DeepSeek API key.' };
       return s.deepseekModel ? { ok: true } : { ok: false, reason: 'Choose a DeepSeek model.' };
@@ -157,6 +179,7 @@ export interface LocalModelsResult {
   error?: string;
 }
 
+/** Sign-in status reported by an agent engine (Claude Code or Codex). */
 export interface ClaudeLoginStatus {
   signedIn: boolean;
   /** e.g. "Max plan · you@example.com" */
@@ -178,6 +201,10 @@ export interface KeyApi {
   listLocalModels(baseUrl: string, token?: string): Promise<LocalModelsResult>;
   /** Ask the Claude Code engine whether it is signed in to a Claude plan. KEY never sees the credentials. */
   checkClaudeLogin(): Promise<ClaudeLoginStatus>;
+  /** Ask the Codex engine whether it is signed in with ChatGPT. */
+  checkChatgptLogin(): Promise<ClaudeLoginStatus>;
+  /** Run Codex's own `codex login`, which opens OpenAI's sign-in page in the browser. */
+  chatgptLogin(): Promise<ClaudeLoginStatus>;
   onEvent(cb: (e: HudEvent) => void): () => void;
   platform: string;
 }
@@ -273,6 +300,17 @@ export function classifyShell(cmd: string, cwd: string): { op: ToolOp; target: T
     return { op: 'search', target: { kind: 'dir', key: rel, label: rel === '.' ? 'project' : basename(rel), detail: cmd } };
   }
   return null;
+}
+
+/** Codex reports commands wrapped in a login shell (`/bin/bash -lc '…'`); show the real command. */
+/** Codex reports some recoverable conditions as errors; these are just status notices. */
+export function isCodexNotice(message: string): boolean {
+  return /^(reconnecting|falling back|model metadata|retrying)/i.test(message.trim());
+}
+
+export function unwrapShell(cmd: string): string {
+  const m = cmd.trim().match(/^(?:\S*[\\/])?(?:bash|zsh|sh)(?:\.exe)?\s+-l?c\s+(['"])([\s\S]*)\1$/);
+  return m ? m[2] : cmd;
 }
 
 export function classifyTool(

@@ -12,6 +12,8 @@ const api: KeyApi = {
     ipcRenderer.invoke('key:respondPermission', requestId, decision),
   listLocalModels: (baseUrl: string, token?: string) => ipcRenderer.invoke('key:listLocalModels', baseUrl, token),
   checkClaudeLogin: () => ipcRenderer.invoke('key:checkClaudeLogin'),
+  checkChatgptLogin: () => ipcRenderer.invoke('key:checkChatgptLogin'),
+  chatgptLogin: () => ipcRenderer.invoke('key:chatgptLogin'),
   onEvent: (cb: (e: HudEvent) => void) => {
     const listener = (_e: IpcRendererEvent, ev: HudEvent) => cb(ev);
     ipcRenderer.on('key:event', listener);

@@ -6,7 +6,7 @@ const common = {
   platform: 'node',
   target: 'node22',
   sourcemap: true,
-  external: ['electron', '@anthropic-ai/claude-agent-sdk'],
+  external: ['electron', '@anthropic-ai/claude-agent-sdk', '@openai/codex-sdk'],
   logLevel: 'info',
 };
 
