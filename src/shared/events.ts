@@ -22,7 +22,7 @@ export interface TodoItem {
 }
 
 export type HudEvent =
-  | { kind: 'session'; sessionId: string; model: string; cwd: string; tools: string[]; permissionMode: string }
+  | { kind: 'session'; sessionId: string; model: string; cwd: string; tools: string[]; permissionMode: string; provider?: ProviderId }
   | { kind: 'status'; state: 'idle' | 'running' | 'waiting' | 'error'; note?: string }
   | { kind: 'text'; agentId: string; text: string }
   | { kind: 'thinking'; agentId: string }
@@ -64,16 +64,54 @@ export type PermissionDecision = 'allow' | 'allow_always' | 'deny';
 
 export type PermissionModeChoice = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
 
+export type ProviderId = 'anthropic' | 'claude-plan' | 'deepseek' | 'local';
+
+export interface ProviderInfo {
+  id: ProviderId;
+  label: string;
+  short: string;
+  /** How usage is paid for — drives how the HUD shows cost. */
+  billing: 'api' | 'plan' | 'external' | 'free';
+}
+
+export const PROVIDERS: ProviderInfo[] = [
+  { id: 'anthropic', label: 'Anthropic API key', short: 'ANTHROPIC API', billing: 'api' },
+  { id: 'claude-plan', label: 'My Claude plan (Pro / Max)', short: 'CLAUDE PLAN', billing: 'plan' },
+  { id: 'deepseek', label: 'DeepSeek', short: 'DEEPSEEK', billing: 'external' },
+  { id: 'local', label: 'Local model (Ollama, LM Studio, llama.cpp…)', short: 'LOCAL', billing: 'free' },
+];
+
+export const DEEPSEEK_BASE_URL = 'https://api.deepseek.com/anthropic';
+
+export const LOCAL_PRESETS: { id: string; label: string; url: string }[] = [
+  { id: 'ollama', label: 'Ollama', url: 'http://localhost:11434' },
+  { id: 'lmstudio', label: 'LM Studio', url: 'http://localhost:1234' },
+  { id: 'llamacpp', label: 'llama.cpp server', url: 'http://localhost:8080' },
+];
+
 export interface AppSettings {
+  provider: ProviderId;
+  /** Anthropic API key (provider: anthropic). */
   apiKey: string;
+  /** Claude model, used by the anthropic and claude-plan providers. */
   model: string;
+  deepseekKey: string;
+  deepseekModel: string;
+  localBaseUrl: string;
+  localModel: string;
+  /** Optional token for local servers that require one. */
+  localToken: string;
   permissionMode: PermissionModeChoice;
   cwd: string;
   voice: boolean;
 }
 
-export interface PublicSettings extends Omit<AppSettings, 'apiKey'> {
+export type SecretField = 'apiKey' | 'deepseekKey' | 'localToken';
+
+export interface PublicSettings extends Omit<AppSettings, SecretField> {
   hasApiKey: boolean;
+  hasDeepseekKey: boolean;
+  hasLocalToken: boolean;
   envApiKey: boolean;
 }
 
@@ -83,6 +121,47 @@ export const MODELS: { id: string; label: string }[] = [
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
   { id: 'claude-fable-5-2', label: 'Claude Fable 5.2' },
 ];
+
+export const DEEPSEEK_MODELS = ['deepseek-v4-pro', 'deepseek-v4-flash'];
+
+/** The model a provider will actually run with these settings. */
+export function activeModel(s: Pick<AppSettings, 'provider' | 'model' | 'deepseekModel' | 'localModel'>): string {
+  if (s.provider === 'deepseek') return s.deepseekModel;
+  if (s.provider === 'local') return s.localModel;
+  return s.model;
+}
+
+export function modelLabel(id: string): string {
+  return MODELS.find((m) => m.id === id)?.label ?? id;
+}
+
+/** Whether the chosen provider has what it needs to run a task. */
+export function providerReady(s: PublicSettings): { ok: boolean; reason?: string } {
+  switch (s.provider) {
+    case 'anthropic':
+      return s.hasApiKey || s.envApiKey ? { ok: true } : { ok: false, reason: 'Add an Anthropic API key.' };
+    case 'claude-plan':
+      return { ok: true };
+    case 'deepseek':
+      if (!s.hasDeepseekKey) return { ok: false, reason: 'Add a DeepSeek API key.' };
+      return s.deepseekModel ? { ok: true } : { ok: false, reason: 'Choose a DeepSeek model.' };
+    case 'local':
+      if (!s.localBaseUrl) return { ok: false, reason: 'Set the local server address.' };
+      return s.localModel ? { ok: true } : { ok: false, reason: 'Choose a local model (try DETECT).' };
+  }
+}
+
+export interface LocalModelsResult {
+  ok: boolean;
+  models: string[];
+  error?: string;
+}
+
+export interface ClaudeLoginStatus {
+  signedIn: boolean;
+  /** e.g. "Max plan · you@example.com" */
+  detail: string;
+}
 
 export const ROOT_AGENT = 'root';
 
@@ -95,6 +174,10 @@ export interface KeyApi {
   stop(): Promise<void>;
   newSession(): Promise<void>;
   respondPermission(requestId: string, decision: PermissionDecision): Promise<void>;
+  /** Ask a local server which models it has (OpenAI-style /v1/models, then Ollama /api/tags). */
+  listLocalModels(baseUrl: string, token?: string): Promise<LocalModelsResult>;
+  /** Ask the Claude Code engine whether it is signed in to a Claude plan. KEY never sees the credentials. */
+  checkClaudeLogin(): Promise<ClaudeLoginStatus>;
   onEvent(cb: (e: HudEvent) => void): () => void;
   platform: string;
 }

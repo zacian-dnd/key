@@ -1,4 +1,13 @@
-import { MODELS, type KeyApi, type PermissionDecision, type PublicSettings } from '../../shared/events';
+import {
+  DEEPSEEK_MODELS,
+  LOCAL_PRESETS,
+  MODELS,
+  PROVIDERS,
+  type KeyApi,
+  type PermissionDecision,
+  type ProviderId,
+  type PublicSettings,
+} from '../../shared/events';
 import { esc, inputSummary } from './format';
 
 const root = () => document.getElementById('modal-root')!;
@@ -122,32 +131,118 @@ const MODE_INFO: Record<string, string> = {
   bypassPermissions: 'Full autonomy: never ask. Only use in folders you can afford to lose.',
 };
 
-export function openSettings(api: KeyApi, s: PublicSettings, opts: { welcome?: boolean; onSaved: (s: PublicSettings) => void; onDemo?: () => void }): void {
-  const keyHint = s.hasApiKey
+const PROVIDER_BLURB: Record<ProviderId, string> = {
+  anthropic: 'Pay-as-you-go with an Anthropic API key.',
+  'claude-plan': 'Use your Claude Pro or Max subscription.',
+  deepseek: 'DeepSeek models through their Anthropic-compatible API.',
+  local: 'Run open models on your own computer. Free and private.',
+};
+
+export function openSettings(
+  api: KeyApi,
+  s: PublicSettings,
+  opts: { welcome?: boolean; onSaved: (s: PublicSettings) => void; onDemo?: () => void },
+): void {
+  const anthropicHint = s.hasApiKey
     ? 'A key is saved (encrypted on this computer). Leave blank to keep it.'
     : s.envApiKey
       ? 'Using ANTHROPIC_API_KEY from your environment. Paste a key here to override it.'
-      : 'Create one at console.anthropic.com → API Keys. It is stored encrypted on this computer only.';
+      : 'Create one at console.anthropic.com → API Keys. Stored encrypted on this computer only.';
+  const claudeModelOptions = MODELS.map((m) => `<option value="${m.id}" ${m.id === s.model ? 'selected' : ''}>${m.label}</option>`).join('');
+
   const { el, close } = open(`
     <h3>${opts.welcome ? 'WELCOME, OPERATOR' : 'SYSTEM CONFIGURATION'}</h3>
     <p class="lead">${
       opts.welcome
-        ? 'KEY runs the same agent engine as Claude Code, with a holographic view of everything it does. Add an Anthropic API key to begin, or watch the demo first.'
+        ? 'KEY runs the same agent engine as Claude Code, with a holographic view of everything it does. Pick the AI that powers it, or watch the demo first.'
         : 'Changes apply to the next task you run.'
     }</p>
+
     <div class="field">
-      <label for="f-key">ANTHROPIC API KEY</label>
-      <input id="f-key" type="password" placeholder="${s.hasApiKey ? '•••••••••••••••• (saved)' : 'sk-ant-…'}" autocomplete="off" spellcheck="false" />
-      <span class="hint">${esc(keyHint)}</span>
+      <label>AI ENGINE</label>
+      <div class="seg" id="f-provider">
+        ${PROVIDERS.map(
+          (p) => `<button type="button" class="seg-btn ${p.id === s.provider ? 'on' : ''}" data-p="${p.id}">
+            <span class="seg-title">${esc(p.label)}</span><span class="seg-sub">${esc(PROVIDER_BLURB[p.id])}</span></button>`,
+        ).join('')}
+      </div>
     </div>
+
+    <section data-for="anthropic">
+      <div class="field">
+        <label for="f-key">ANTHROPIC API KEY</label>
+        <input id="f-key" type="password" placeholder="${s.hasApiKey ? '•••••••••••••••• (saved)' : 'sk-ant-…'}" autocomplete="off" spellcheck="false" />
+        <span class="hint">${esc(anthropicHint)}</span>
+      </div>
+    </section>
+
+    <section data-for="claude-plan">
+      <div class="note">
+        KEY uses your plan through <strong>Claude Code’s own sign-in</strong>. It has no login screen of its own and never sees or stores your password or tokens.
+        <ol>
+          <li>Install Claude Code from <span class="mono">code.claude.com</span> (once).</li>
+          <li>In a terminal run <span class="mono">claude</span>, type <span class="mono">/login</span> and sign in with your Claude account.</li>
+          <li>Come back and press <strong>CHECK SIGN-IN</strong>.</li>
+        </ol>
+        Tasks count toward your plan’s usage limits.
+      </div>
+      <div class="row status-row">
+        <button class="btn" id="f-check">CHECK SIGN-IN</button>
+        <span class="status-line" id="f-login-status"></span>
+      </div>
+    </section>
+
+    <section data-for="anthropic claude-plan">
+      <div class="field">
+        <label for="f-model">CLAUDE MODEL</label>
+        <select id="f-model">${claudeModelOptions}</select>
+      </div>
+    </section>
+
+    <section data-for="deepseek">
+      <div class="field">
+        <label for="f-ds-key">DEEPSEEK API KEY</label>
+        <input id="f-ds-key" type="password" placeholder="${s.hasDeepseekKey ? '•••••••••••••••• (saved)' : 'sk-…'}" autocomplete="off" spellcheck="false" />
+        <span class="hint">${
+          s.hasDeepseekKey ? 'A key is saved (encrypted). Leave blank to keep it.' : 'Create one at platform.deepseek.com → API keys. Stored encrypted on this computer only.'
+        }</span>
+      </div>
+      <div class="field">
+        <label for="f-ds-model">DEEPSEEK MODEL</label>
+        <input id="f-ds-model" type="text" list="f-ds-models" value="${esc(s.deepseekModel)}" spellcheck="false" />
+        <datalist id="f-ds-models">${DEEPSEEK_MODELS.map((m) => `<option value="${m}">`).join('')}</datalist>
+        <span class="hint">Type any model name DeepSeek lists if theirs have changed. Web search isn’t available with DeepSeek; usage is billed by DeepSeek.</span>
+      </div>
+    </section>
+
+    <section data-for="local">
+      <div class="field">
+        <label for="f-local-url">LOCAL SERVER</label>
+        <div class="row">
+          ${LOCAL_PRESETS.map((p) => `<button type="button" class="btn small" data-preset="${p.url}">${esc(p.label)}</button>`).join('')}
+        </div>
+        <input id="f-local-url" type="text" value="${esc(s.localBaseUrl)}" spellcheck="false" placeholder="http://localhost:11434" />
+        <span class="hint">Any server that speaks the Anthropic Messages API: Ollama 0.14+, LM Studio 0.4.1+, llama.cpp server, vLLM…</span>
+      </div>
+      <div class="field">
+        <label for="f-local-model">MODEL</label>
+        <div class="row">
+          <input id="f-local-model" type="text" list="f-local-models" value="${esc(s.localModel)}" spellcheck="false" placeholder="e.g. qwen3-coder" />
+          <button class="btn" id="f-detect">DETECT</button>
+        </div>
+        <datalist id="f-local-models"></datalist>
+        <span class="hint" id="f-detect-status">Pick a model that’s good at tool use, with 32k+ context (e.g. Qwen3-Coder, GPT-OSS, Devstral). Small models often struggle with agent work.</span>
+      </div>
+      <div class="field">
+        <label for="f-local-token">ACCESS TOKEN <span class="opt">(optional)</span></label>
+        <input id="f-local-token" type="password" placeholder="${s.hasLocalToken ? '•••••••• (saved)' : 'only if your server requires one'}" autocomplete="off" />
+      </div>
+    </section>
+
     <div class="field">
       <label for="f-cwd">WORKING FOLDER</label>
       <div class="row"><input id="f-cwd" type="text" value="${esc(s.cwd)}" spellcheck="false" /><button class="btn" id="f-browse">BROWSE</button></div>
       <span class="hint">KEY can read, edit and run commands inside this folder.</span>
-    </div>
-    <div class="field">
-      <label for="f-model">MODEL</label>
-      <select id="f-model">${MODELS.map((m) => `<option value="${m.id}" ${m.id === s.model ? 'selected' : ''}>${m.label}</option>`).join('')}</select>
     </div>
     <div class="field">
       <label for="f-mode">AUTONOMY</label>
@@ -171,6 +266,60 @@ export function openSettings(api: KeyApi, s: PublicSettings, opts: { welcome?: b
     </div>`);
 
   const $ = <T extends HTMLElement>(id: string) => el.querySelector('#' + id) as T;
+  let provider: ProviderId = s.provider;
+
+  const showProvider = () => {
+    el.querySelectorAll<HTMLButtonElement>('.seg-btn').forEach((b) => b.classList.toggle('on', b.dataset.p === provider));
+    el.querySelectorAll<HTMLElement>('section[data-for]').forEach((sec) => {
+      sec.hidden = !sec.dataset.for!.split(' ').includes(provider);
+    });
+  };
+  el.querySelectorAll<HTMLButtonElement>('.seg-btn').forEach((b) =>
+    b.addEventListener('click', () => {
+      provider = b.dataset.p as ProviderId;
+      showProvider();
+    }),
+  );
+  showProvider();
+
+  // claude plan sign-in check
+  $('f-check').addEventListener('click', async () => {
+    const line = $('f-login-status');
+    line.className = 'status-line';
+    line.textContent = 'Asking the Claude engine…';
+    const r = await api.checkClaudeLogin();
+    line.className = 'status-line ' + (r.signedIn ? 'ok' : 'bad');
+    line.textContent = (r.signedIn ? '✓ ' : '✕ ') + r.detail;
+  });
+
+  // local model presets + detection
+  el.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((b) =>
+    b.addEventListener('click', () => {
+      $<HTMLInputElement>('f-local-url').value = b.dataset.preset!;
+      void detect();
+    }),
+  );
+  const detect = async () => {
+    const status = $('f-detect-status');
+    status.className = 'hint';
+    status.textContent = 'Looking for models…';
+    const token = $<HTMLInputElement>('f-local-token').value.trim();
+    const r = await api.listLocalModels($<HTMLInputElement>('f-local-url').value, token || undefined);
+    if (!r.ok) {
+      status.className = 'hint warn-text';
+      status.textContent = r.error ?? 'Couldn’t reach the server.';
+      return;
+    }
+    $('f-local-models').innerHTML = r.models.map((m) => `<option value="${esc(m)}">`).join('');
+    const input = $<HTMLInputElement>('f-local-model');
+    if (!input.value && r.models[0]) input.value = r.models[0];
+    status.className = 'hint ok-text';
+    status.textContent = r.models.length
+      ? `Found ${r.models.length} model${r.models.length === 1 ? '' : 's'}: ${r.models.slice(0, 6).join(', ')}${r.models.length > 6 ? '…' : ''}`
+      : 'The server is running but has no models. Download one first (e.g. `ollama pull qwen3-coder`).';
+  };
+  $('f-detect').addEventListener('click', () => void detect());
+
   const mode = $<HTMLSelectElement>('f-mode');
   mode.addEventListener('change', () => {
     $('f-mode-hint').textContent = MODE_INFO[mode.value];
@@ -186,12 +335,18 @@ export function openSettings(api: KeyApi, s: PublicSettings, opts: { welcome?: b
     opts.onDemo?.();
   });
   $('f-save').addEventListener('click', async () => {
-    const key = $<HTMLInputElement>('f-key').value.trim();
-    const cwd = $<HTMLInputElement>('f-cwd').value.trim();
+    const val = (id: string) => $<HTMLInputElement>(id).value.trim();
+    const cwd = val('f-cwd');
     const next = await api.saveSettings({
-      ...(key ? { apiKey: key } : {}),
+      provider,
+      ...(val('f-key') ? { apiKey: val('f-key') } : {}),
+      ...(val('f-ds-key') ? { deepseekKey: val('f-ds-key') } : {}),
+      ...(val('f-local-token') ? { localToken: val('f-local-token') } : {}),
       ...(cwd && cwd !== s.cwd ? { cwd } : {}),
       model: $<HTMLSelectElement>('f-model').value,
+      deepseekModel: val('f-ds-model'),
+      localBaseUrl: val('f-local-url'),
+      localModel: val('f-local-model'),
       permissionMode: mode.value as PublicSettings['permissionMode'],
       voice: $<HTMLInputElement>('f-voice').checked,
     });
@@ -201,5 +356,4 @@ export function openSettings(api: KeyApi, s: PublicSettings, opts: { welcome?: b
   el.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !opts.welcome) close();
   });
-  ($('f-key') as HTMLInputElement).focus();
 }

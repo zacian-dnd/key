@@ -2,15 +2,29 @@ import { app, safeStorage } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AppSettings, PublicSettings } from '../shared/events';
+import type { AppSettings, ProviderId, PublicSettings, SecretField } from '../shared/events';
 
-interface StoredSettings extends Omit<AppSettings, 'apiKey'> {
-  apiKeyEnc?: string; // base64 of safeStorage-encrypted key
-  apiKeyPlain?: string; // fallback when OS encryption is unavailable
+const SECRET_FIELDS: SecretField[] = ['apiKey', 'deepseekKey', 'localToken'];
+const PROVIDER_IDS: ProviderId[] = ['anthropic', 'claude-plan', 'deepseek', 'local'];
+
+type Plain = Omit<AppSettings, SecretField>;
+
+interface StoredSettings extends Partial<Plain> {
+  /** base64 of safeStorage-encrypted values (OS keychain / DPAPI) */
+  secretsEnc?: Partial<Record<SecretField, string>>;
+  /** fallback when OS encryption is unavailable */
+  secretsPlain?: Partial<Record<SecretField, string>>;
+  // v0.1 layout
+  apiKeyEnc?: string;
+  apiKeyPlain?: string;
 }
 
-const DEFAULTS: Omit<AppSettings, 'apiKey'> = {
+const DEFAULTS: Plain = {
+  provider: 'anthropic',
   model: 'claude-opus-5-5',
+  deepseekModel: 'deepseek-v4-pro',
+  localBaseUrl: 'http://localhost:11434',
+  localModel: '',
   permissionMode: 'default',
   cwd: os.homedir(),
   voice: false,
@@ -20,33 +34,39 @@ function file(): string {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
+function decrypt(b64: string | undefined): string {
+  if (!b64 || !safeStorage.isEncryptionAvailable()) return '';
+  try {
+    return safeStorage.decryptString(Buffer.from(b64, 'base64'));
+  } catch {
+    return '';
+  }
+}
+
 let cache: AppSettings | null = null;
 
 export function loadSettings(): AppSettings {
   if (cache) return cache;
-  let stored: Partial<StoredSettings> = {};
+  let st: StoredSettings = {};
   try {
-    stored = JSON.parse(fs.readFileSync(file(), 'utf8'));
+    st = JSON.parse(fs.readFileSync(file(), 'utf8'));
   } catch {
     /* first run */
   }
-  let apiKey = '';
-  if (stored.apiKeyEnc && safeStorage.isEncryptionAvailable()) {
-    try {
-      apiKey = safeStorage.decryptString(Buffer.from(stored.apiKeyEnc, 'base64'));
-    } catch {
-      apiKey = '';
-    }
-  } else if (stored.apiKeyPlain) {
-    apiKey = stored.apiKeyPlain;
-  }
+  const secrets = {} as Record<SecretField, string>;
+  for (const f of SECRET_FIELDS) secrets[f] = decrypt(st.secretsEnc?.[f]) || st.secretsPlain?.[f] || '';
+  if (!secrets.apiKey) secrets.apiKey = decrypt(st.apiKeyEnc) || st.apiKeyPlain || '';
+
   cache = {
-    ...DEFAULTS,
-    model: stored.model ?? DEFAULTS.model,
-    permissionMode: stored.permissionMode ?? DEFAULTS.permissionMode,
-    cwd: stored.cwd && fs.existsSync(stored.cwd) ? stored.cwd : DEFAULTS.cwd,
-    voice: stored.voice ?? DEFAULTS.voice,
-    apiKey,
+    provider: st.provider && PROVIDER_IDS.includes(st.provider) ? st.provider : DEFAULTS.provider,
+    model: st.model || DEFAULTS.model,
+    deepseekModel: st.deepseekModel || DEFAULTS.deepseekModel,
+    localBaseUrl: st.localBaseUrl || DEFAULTS.localBaseUrl,
+    localModel: st.localModel ?? DEFAULTS.localModel,
+    permissionMode: st.permissionMode ?? DEFAULTS.permissionMode,
+    cwd: st.cwd && fs.existsSync(st.cwd) ? st.cwd : DEFAULTS.cwd,
+    voice: st.voice ?? DEFAULTS.voice,
+    ...secrets,
   };
   return cache;
 }
@@ -54,18 +74,33 @@ export function loadSettings(): AppSettings {
 export function saveSettings(patch: Partial<AppSettings>): AppSettings {
   const next = { ...loadSettings(), ...patch };
   cache = next;
-  const { apiKey, ...rest } = next;
-  const out: StoredSettings = { ...rest };
-  if (apiKey) {
-    if (safeStorage.isEncryptionAvailable()) out.apiKeyEnc = safeStorage.encryptString(apiKey).toString('base64');
-    else out.apiKeyPlain = apiKey;
+  const out: StoredSettings = {};
+  const secretsEnc: Partial<Record<SecretField, string>> = {};
+  const secretsPlain: Partial<Record<SecretField, string>> = {};
+  for (const [k, v] of Object.entries(next) as [keyof AppSettings, unknown][]) {
+    if ((SECRET_FIELDS as string[]).includes(k)) {
+      const val = v as string;
+      if (!val) continue;
+      if (safeStorage.isEncryptionAvailable()) secretsEnc[k as SecretField] = safeStorage.encryptString(val).toString('base64');
+      else secretsPlain[k as SecretField] = val;
+    } else {
+      (out as Record<string, unknown>)[k] = v;
+    }
   }
+  if (Object.keys(secretsEnc).length) out.secretsEnc = secretsEnc;
+  if (Object.keys(secretsPlain).length) out.secretsPlain = secretsPlain;
   fs.mkdirSync(path.dirname(file()), { recursive: true });
   fs.writeFileSync(file(), JSON.stringify(out, null, 2), { mode: 0o600 });
   return next;
 }
 
 export function toPublic(s: AppSettings): PublicSettings {
-  const { apiKey, ...rest } = s;
-  return { ...rest, hasApiKey: Boolean(apiKey), envApiKey: Boolean(process.env.ANTHROPIC_API_KEY) };
+  const { apiKey, deepseekKey, localToken, ...rest } = s;
+  return {
+    ...rest,
+    hasApiKey: Boolean(apiKey),
+    hasDeepseekKey: Boolean(deepseekKey),
+    hasLocalToken: Boolean(localToken),
+    envApiKey: Boolean(process.env.ANTHROPIC_API_KEY),
+  };
 }

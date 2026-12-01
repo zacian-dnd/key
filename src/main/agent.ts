@@ -1,8 +1,10 @@
 import { app } from 'electron';
-import { createRequire } from 'node:module';
-import fs from 'node:fs';
 import { query, type Query, type SDKMessage, type PermissionResult, type PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
-import { classifyTool, ROOT_AGENT, type HudEvent, type PermissionDecision, type AppSettings } from '../shared/events';
+import { activeModel, classifyTool, ROOT_AGENT, type HudEvent, type PermissionDecision, type AppSettings, type ProviderId } from '../shared/events';
+import { buildEnv, resolveClaudeBinary, unsupportedTools } from './providers';
+
+const LOGIN_HINT =
+  'KEY is set to use your Claude plan, but the Claude engine isn’t signed in. Open a terminal, run `claude`, type `/login` and sign in with your Claude account, then try again. (Need Claude Code? See code.claude.com.)';
 
 type Emit = (e: HudEvent) => void;
 
@@ -10,34 +12,6 @@ interface PendingPermission {
   resolve: (r: PermissionResult) => void;
   suggestions?: PermissionUpdate[];
   input: Record<string, unknown>;
-}
-
-const require = createRequire(import.meta.url);
-
-/**
- * In a packaged app the SDK's native `claude` binary lives inside
- * app.asar.unpacked (see electron-builder.yml asarUnpack). The SDK would
- * resolve it to the app.asar path, which can't be executed, so we resolve it
- * ourselves and point the SDK at the real file.
- */
-function resolveClaudeBinary(): string | undefined {
-  if (!app.isPackaged) return undefined;
-  const ext = process.platform === 'win32' ? '.exe' : '';
-  const candidates =
-    process.platform === 'linux'
-      ? [`linux-${process.arch}`, `linux-${process.arch}-musl`]
-      : [`${process.platform}-${process.arch}`];
-  for (const c of candidates) {
-    try {
-      const p = require
-        .resolve(`@anthropic-ai/claude-agent-sdk-${c}/claude${ext}`)
-        .replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
-      if (fs.existsSync(p)) return p;
-    } catch {
-      /* try next */
-    }
-  }
-  return undefined;
 }
 
 function toolResultText(content: unknown): string {
@@ -58,6 +32,8 @@ export class AgentRunner {
   private pending = new Map<string, PendingPermission>();
   private reqCounter = 0;
   private cwd = '';
+  private provider: ProviderId = 'anthropic';
+  private sessionProvider: ProviderId | null = null;
 
   constructor(emit: Emit) {
     this.emit = emit;
@@ -69,6 +45,7 @@ export class AgentRunner {
 
   newSession(): void {
     this.sessionId = null;
+    this.sessionProvider = null;
   }
 
   respondPermission(requestId: string, decision: PermissionDecision): void {
@@ -106,12 +83,13 @@ export class AgentRunner {
       return;
     }
     this.cwd = settings.cwd;
+    this.provider = settings.provider;
+    // A conversation can't hop between providers: their transcripts aren't interchangeable.
+    if (this.sessionProvider && this.sessionProvider !== settings.provider) this.sessionId = null;
+    this.sessionProvider = settings.provider;
     this.abort = new AbortController();
-    const env: Record<string, string | undefined> = {
-      ...process.env,
-      CLAUDE_AGENT_SDK_CLIENT_APP: `key-hud/${app.getVersion()}`,
-    };
-    if (settings.apiKey) env.ANTHROPIC_API_KEY = settings.apiKey;
+    const env = buildEnv(settings);
+    const disallowed = unsupportedTools(settings);
 
     const bypass = settings.permissionMode === 'bypassPermissions';
     this.emit({ kind: 'status', state: 'running' });
@@ -121,7 +99,7 @@ export class AgentRunner {
         prompt,
         options: {
           cwd: settings.cwd,
-          model: settings.model,
+          model: activeModel(settings),
           permissionMode: settings.permissionMode,
           allowDangerouslySkipPermissions: bypass,
           systemPrompt: { type: 'preset', preset: 'claude_code' },
@@ -129,6 +107,7 @@ export class AgentRunner {
           // Native builds leave the dedicated search tools off unless asked for;
           // they're read-only, and they map cleanly onto the 3D file graph.
           allowedTools: ['Grep', 'Glob'],
+          ...(disallowed.length ? { disallowedTools: disallowed } : {}),
           settingSources: ['user', 'project', 'local'],
           abortController: this.abort,
           env,
@@ -165,7 +144,8 @@ export class AgentRunner {
       for await (const msg of q) this.handle(msg);
       this.emit({ kind: 'status', state: 'idle' });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const raw = err instanceof Error ? err.message : String(err);
+      const message = this.provider === 'claude-plan' && /log ?in|auth|credential|401/i.test(raw) ? `${raw}\n\n${LOGIN_HINT}` : raw;
       this.emit({ kind: 'error', message });
       this.emit({ kind: 'status', state: 'error', note: message });
     } finally {
@@ -187,6 +167,7 @@ export class AgentRunner {
             cwd: msg.cwd,
             tools: msg.tools,
             permissionMode: msg.permissionMode,
+            provider: this.provider,
           });
         }
         return;
@@ -194,11 +175,15 @@ export class AgentRunner {
       case 'assistant': {
         const agentId = msg.parent_tool_use_id ?? ROOT_AGENT;
         if (msg.error) {
-          this.emit({ kind: 'error', message: `API error: ${msg.error}` });
+          const hint = this.provider === 'claude-plan' && (msg.error === 'authentication_failed' || msg.error === 'oauth_org_not_allowed') ? `\n\n${LOGIN_HINT}` : '';
+          this.emit({ kind: 'error', message: `API error: ${msg.error}${hint}` });
         }
         for (const block of msg.message.content) {
           if (block.type === 'text' && block.text.trim()) {
             this.emit({ kind: 'text', agentId, text: block.text });
+            if (this.provider === 'claude-plan' && /not logged in|please run \/login/i.test(block.text)) {
+              this.emit({ kind: 'error', message: LOGIN_HINT });
+            }
           } else if (block.type === 'thinking' || block.type === 'redacted_thinking') {
             this.emit({ kind: 'thinking', agentId });
           } else if (block.type === 'tool_use') {

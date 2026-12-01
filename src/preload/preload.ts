@@ -10,6 +10,8 @@ const api: KeyApi = {
   newSession: () => ipcRenderer.invoke('key:newSession'),
   respondPermission: (requestId: string, decision: PermissionDecision) =>
     ipcRenderer.invoke('key:respondPermission', requestId, decision),
+  listLocalModels: (baseUrl: string, token?: string) => ipcRenderer.invoke('key:listLocalModels', baseUrl, token),
+  checkClaudeLogin: () => ipcRenderer.invoke('key:checkClaudeLogin'),
   onEvent: (cb: (e: HudEvent) => void) => {
     const listener = (_e: IpcRendererEvent, ev: HudEvent) => cb(ev);
     ipcRenderer.on('key:event', listener);

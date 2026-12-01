@@ -10,11 +10,17 @@ declare global {
 export function getApi(): KeyApi {
   if (window.keyApi) return window.keyApi;
   let settings: PublicSettings = {
+    provider: 'anthropic',
     model: 'claude-opus-5-5',
+    deepseekModel: 'deepseek-v4-pro',
+    localBaseUrl: 'http://localhost:11434',
+    localModel: '',
     permissionMode: 'default',
     cwd: '/Users/you/projects/aurora',
     voice: false,
     hasApiKey: false,
+    hasDeepseekKey: false,
+    hasLocalToken: false,
     envApiKey: false,
   };
   const listeners = new Set<(e: HudEvent) => void>();
@@ -22,8 +28,14 @@ export function getApi(): KeyApi {
     platform: 'browser',
     getSettings: async () => settings,
     saveSettings: async (patch) => {
-      const { apiKey, ...rest } = patch;
-      settings = { ...settings, ...rest, hasApiKey: settings.hasApiKey || Boolean(apiKey) };
+      const { apiKey, deepseekKey, localToken, ...rest } = patch;
+      settings = {
+        ...settings,
+        ...rest,
+        hasApiKey: settings.hasApiKey || Boolean(apiKey),
+        hasDeepseekKey: settings.hasDeepseekKey || Boolean(deepseekKey),
+        hasLocalToken: settings.hasLocalToken || Boolean(localToken),
+      };
       return settings;
     },
     chooseFolder: async () => null,
@@ -33,6 +45,8 @@ export function getApi(): KeyApi {
     stop: async () => {},
     newSession: async () => {},
     respondPermission: async () => {},
+    listLocalModels: async () => ({ ok: false, models: [], error: 'Model detection needs the desktop app.' }),
+    checkClaudeLogin: async () => ({ signedIn: false, detail: 'Sign-in check needs the desktop app.' }),
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);

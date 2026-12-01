@@ -42,11 +42,37 @@ xattr -cr /Applications/KEY.app
 
 ### Set up
 
-1. On first launch KEY asks for an **Anthropic API key** — create one at [console.anthropic.com](https://console.anthropic.com) → API Keys. It's stored encrypted on your computer (macOS Keychain / Windows DPAPI). If `ANTHROPIC_API_KEY` is already set in your environment, KEY uses that.
+1. On first launch, KEY asks which **AI engine** to use (change it any time under **CONFIG**):
+
+   | Engine | What you need | Cost shown as |
+   | --- | --- | --- |
+   | **Anthropic API key** | A key from [console.anthropic.com](https://console.anthropic.com) → API Keys | Live $ cost |
+   | **My Claude plan (Pro / Max)** | Claude Code installed and signed in (see below) | `PLAN` — counts toward your plan's limits |
+   | **DeepSeek** | A key from [platform.deepseek.com](https://platform.deepseek.com) | Billed by DeepSeek |
+   | **Local model** | A local server such as [Ollama](https://ollama.com) 0.14+, [LM Studio](https://lmstudio.ai) 0.4.1+ or llama.cpp's server | `FREE` |
+
+   Keys are stored encrypted on your computer (macOS Keychain / Windows DPAPI) and only ever sent to the provider they belong to.
 2. Click the **DIR** chip above the command box to choose the project folder KEY may work in.
 3. Type a task and press **Enter**.
 
-Don't have a key yet? Click **▶ DEMO** to watch a simulated mission.
+Not set up yet? Click **▶ DEMO** to watch a simulated mission.
+
+#### Using your Claude plan
+
+KEY has no Claude login screen of its own, and it never reads, stores or forwards your Claude credentials: Anthropic's terms don't allow third-party apps to do that. Instead, KEY's built-in Claude Code engine uses the sign-in you complete through **Claude Code's own** login:
+
+1. Install Claude Code from [code.claude.com](https://code.claude.com).
+2. In a terminal, run `claude`, type `/login`, and sign in with your Claude account.
+3. In KEY: **CONFIG → My Claude plan → CHECK SIGN-IN**. It should show e.g. `✓ Max plan · you@example.com`.
+
+Usage counts toward your plan's normal limits. (If you've made a long-lived token with `claude setup-token` and exported it as `CLAUDE_CODE_OAUTH_TOKEN`, that works too.)
+
+#### Using a local model
+
+1. Start your server and download a model, e.g. `ollama pull qwen3-coder`.
+2. **CONFIG → Local model**, click the **Ollama** / **LM Studio** / **llama.cpp** preset (or type any address), then **DETECT** to list your models and pick one.
+
+Choose a model that's good at tool use with 32k+ context (Qwen3-Coder, GPT-OSS, Devstral…). Small models often struggle with multi-step agent work. Web search isn't available with local models or DeepSeek; everything else (reading, editing, running commands, subagents) works through the same engine.
 
 ## Using KEY
 
@@ -68,7 +94,7 @@ Don't have a key yet? Click **▶ DEMO** to watch a simulated mission.
 - **Plan only** — research and propose, change nothing.
 - **Full autonomy** — never asks. Only use it in folders you can afford to lose.
 
-**Models:** Claude Opus 5.5 (default), Sonnet 5.5, Haiku 5.5 (fast and cheap), Fable 5.2. Usage is billed to your Anthropic API account; the telemetry panel shows the running cost.
+**Models:** with an API key or Claude plan: Claude Opus 5.5 (default), Sonnet 5.5, Haiku 5.5 (fast and cheap), Fable 5.2. With DeepSeek: `deepseek-v4-pro` by default (type another name if DeepSeek renames its models). Locally: whatever your server has. The top bar always shows the active **ENGINE** and **MODEL**.
 
 ## Develop
 
@@ -92,6 +118,9 @@ src/
   main/        Electron main process
     agent.ts     runs tasks with the Claude Agent SDK `query()`, turns SDK
                  messages into HUD events, bridges permission prompts
+    env.ts       per-provider engine environment (Anthropic, Claude plan,
+                 DeepSeek, local) — strips inherited credentials
+    providers.ts local model detection, Claude plan sign-in check
     settings.ts  settings + encrypted API key storage
     main.ts      window + IPC
   preload/     the safe `window.keyApi` bridge

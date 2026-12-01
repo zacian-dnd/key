@@ -1,0 +1,111 @@
+import { activeModel, DEEPSEEK_BASE_URL, type AppSettings, type ClaudeLoginStatus } from '../shared/events.ts';
+
+// Everything that decides where the engine sends requests and how it
+// authenticates. We clear these and set exactly what the chosen provider needs,
+// so a stray variable in the user's shell can't silently redirect a task.
+const ROUTING_VARS = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_MODEL',
+  'ANTHROPIC_SMALL_FAST_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  'CLAUDE_CODE_SUBAGENT_MODEL',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+];
+
+export function normalizeBaseUrl(url: string): string {
+  // The engine appends /v1/messages itself.
+  return url.trim().replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+
+// Claude/Anthropic variables a user may deliberately set for the engine. Every
+// other inherited CLAUDE_* / ANTHROPIC_* variable is dropped: if KEY is started
+// from inside another Claude Code session (or a cloud sandbox), those would make
+// the engine act as part of *that* session and send its credentials along —
+// even to a local server or DeepSeek.
+const KEEP_VARS = new Set(['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_GIT_BASH_PATH', 'CLAUDE_CODE_USE_POWERSHELL_TOOL', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS']);
+
+/**
+ * The environment for the Claude engine process: the parent environment minus
+ * anything that routes or authenticates requests, plus exactly what the chosen
+ * provider needs. Pure, so it can be unit-tested.
+ */
+export function buildEngineEnv(
+  s: AppSettings,
+  parent: Record<string, string | undefined>,
+  clientApp: string,
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...parent };
+  const inheritedKey = parent.ANTHROPIC_API_KEY;
+  const inheritedOauth = parent.CLAUDE_CODE_OAUTH_TOKEN;
+  for (const k of Object.keys(env)) {
+    if ((/^(CLAUDE|ANTHROPIC_|CCR_)/.test(k) || k === 'CLAUDECODE') && !KEEP_VARS.has(k)) delete env[k];
+  }
+  for (const v of ROUTING_VARS) delete env[v];
+  env.CLAUDE_AGENT_SDK_CLIENT_APP = clientApp;
+  const model = activeModel(s);
+
+  switch (s.provider) {
+    case 'anthropic':
+      env.ANTHROPIC_API_KEY = s.apiKey || inheritedKey;
+      // An OAuth token in the environment would otherwise win over the key.
+      delete env.CLAUDE_CODE_OAUTH_TOKEN;
+      break;
+    case 'claude-plan':
+      // Nothing to set: with no API key, the Claude Code engine uses the sign-in
+      // the user completed themselves through Claude Code's own /login flow (or a
+      // CLAUDE_CODE_OAUTH_TOKEN they exported). KEY never reads or stores it.
+      if (inheritedOauth) env.CLAUDE_CODE_OAUTH_TOKEN = inheritedOauth;
+      break;
+    case 'deepseek':
+      env.ANTHROPIC_BASE_URL = DEEPSEEK_BASE_URL;
+      env.ANTHROPIC_AUTH_TOKEN = s.deepseekKey;
+      env.ANTHROPIC_MODEL = model;
+      env.ANTHROPIC_DEFAULT_OPUS_MODEL = model;
+      env.ANTHROPIC_DEFAULT_SONNET_MODEL = model;
+      env.CLAUDE_CODE_SUBAGENT_MODEL = model;
+      // Background "haiku" calls are left as claude-haiku-*, which DeepSeek maps to its fast model.
+      env.API_TIMEOUT_MS = '600000';
+      env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+      delete env.CLAUDE_CODE_OAUTH_TOKEN;
+      break;
+    case 'local':
+      env.ANTHROPIC_BASE_URL = normalizeBaseUrl(s.localBaseUrl);
+      env.ANTHROPIC_AUTH_TOKEN = s.localToken || 'local';
+      env.ANTHROPIC_MODEL = model;
+      env.ANTHROPIC_SMALL_FAST_MODEL = model;
+      env.ANTHROPIC_DEFAULT_OPUS_MODEL = model;
+      env.ANTHROPIC_DEFAULT_SONNET_MODEL = model;
+      env.ANTHROPIC_DEFAULT_HAIKU_MODEL = model;
+      env.CLAUDE_CODE_SUBAGENT_MODEL = model;
+      env.API_TIMEOUT_MS = '1800000'; // local models can be slow
+      env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+      env.CLAUDE_CODE_ATTRIBUTION_HEADER = '0'; // keeps local prompt caches warm
+      delete env.CLAUDE_CODE_OAUTH_TOKEN;
+      break;
+  }
+  return env;
+}
+
+/**
+ * Turn the engine's account info into a sign-in status. With no plan sign-in the
+ * engine still reports a type ("Claude API"), so only real plan names count.
+ */
+export function describeLogin(info: { subscriptionType?: string; email?: string; apiKeySource?: string }): ClaudeLoginStatus {
+  const raw = (info.subscriptionType ?? '').trim();
+  const plan = raw.replace(/^claude\s+/i, '').replace(/\s+plan$/i, '');
+  const isPlan = /^(pro|max|ultra|team|enterprise)\b/i.test(plan) && !info.apiKeySource;
+  if (!isPlan) return { signedIn: false, detail: 'Not signed in to a Claude plan yet — run `claude`, then /login.' };
+  const name = plan[0].toUpperCase() + plan.slice(1);
+  return { signedIn: true, detail: [`${name} plan`, info.email].filter(Boolean).join(' · ') };
+}
+
+/** Tools that only work against Anthropic's own API. */
+export function unsupportedTools(s: Pick<AppSettings, 'provider'>): string[] {
+  return s.provider === 'deepseek' || s.provider === 'local' ? ['WebSearch'] : [];
+}

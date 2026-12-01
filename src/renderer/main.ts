@@ -3,7 +3,20 @@ import '@fontsource/orbitron/800.css';
 import '@fontsource/rajdhani/500.css';
 import '@fontsource/rajdhani/600.css';
 import '@fontsource/jetbrains-mono/400.css';
-import { relPath, ROOT_AGENT, type HudEvent, type PermissionDecision, type PublicSettings, type TodoItem, type ToolOp, MODELS } from '../shared/events';
+import {
+  activeModel,
+  modelLabel,
+  PROVIDERS,
+  providerReady,
+  relPath,
+  ROOT_AGENT,
+  type HudEvent,
+  type PermissionDecision,
+  type ProviderInfo,
+  type PublicSettings,
+  type TodoItem,
+  type ToolOp,
+} from '../shared/events';
 import { getApi } from './api';
 import { DemoRunner } from './demo';
 import { esc, fmtDuration, fmtTokens, inputSummary, md, plain } from './hud/format';
@@ -52,6 +65,14 @@ const prompter = new PermissionPrompter(
 function respond(id: string, d: PermissionDecision): void {
   if (mode === 'demo') demo.respond(id, d);
   else void api.respondPermission(id, d);
+}
+
+function providerInfo(): ProviderInfo {
+  return PROVIDERS.find((p) => p.id === (settings?.provider ?? 'anthropic')) ?? PROVIDERS[0];
+}
+function costText(usd: number, billing: ProviderInfo['billing'], digits = 2): string {
+  if (billing === 'api') return '$' + usd.toFixed(digits);
+  return billing === 'plan' ? 'PLAN' : billing === 'free' ? 'FREE' : 'BILLED BY PROVIDER';
 }
 
 function shortPath(p: string, n = 44): string {
@@ -114,7 +135,9 @@ function updateTelemetry(): void {
   $('t-cmds').textContent = String(opCounts.exec ?? 0);
   $('t-agents').textContent = String(opCounts.spawn ?? 0);
   $('t-tokens').textContent = fmtTokens(totals.inTok + totals.outTok);
-  $('t-cost').textContent = '$' + totals.cost.toFixed(2);
+  const billing = mode === 'demo' ? 'api' : providerInfo().billing;
+  $('t-cost').textContent = billing === 'external' ? '—' : costText(totals.cost, billing);
+  $('t-cost').title = billing === 'external' ? 'Usage is billed by the provider' : '';
   const max = Math.max(1, ...Object.values(opCounts));
   const ops: ToolOp[] = ['read', 'search', 'write', 'exec', 'fetch', 'spawn'];
   $('op-bars').innerHTML = ops
@@ -233,7 +256,7 @@ function handle(e: HudEvent): void {
   switch (e.kind) {
     case 'session': {
       cwd = e.cwd;
-      $('meta-model').textContent = MODELS.find((m) => m.id === e.model)?.label ?? e.model;
+      $('meta-model').textContent = modelLabel(e.model);
       $('meta-mode').textContent = e.permissionMode;
       const rootDir = graph.ensureTarget({ kind: 'dir', key: '.', label: 'project' });
       const name = e.cwd.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? 'project';
@@ -369,7 +392,8 @@ function handle(e: HudEvent): void {
       renderTodos(e.todos);
       return;
     case 'result': {
-      totals.cost += e.costUsd;
+      const billing = mode === 'demo' ? 'api' : providerInfo().billing;
+      if (billing === 'api') totals.cost += e.costUsd;
       totals.inTok += e.inputTokens;
       totals.outTok += e.outputTokens;
       addFeed(
@@ -377,7 +401,7 @@ function handle(e: HudEvent): void {
           'report' + (e.success ? '' : ' fail'),
           `<div class="who">${e.success ? 'MISSION REPORT' : 'MISSION FAILED'}</div><div class="stats">${fmtDuration(e.durationMs)} · ${e.turns} turns · ${fmtTokens(
             e.inputTokens + e.outputTokens,
-          )} tokens · $${e.costUsd.toFixed(3)}</div>`,
+          )} tokens${billing === 'api' ? ' · ' + costText(e.costUsd, billing, 3) : billing === 'external' ? '' : ' · ' + costText(0, billing)}</div>`,
         ),
       );
       if (e.success) {
@@ -418,14 +442,15 @@ function autosize(): void {
 promptEl.addEventListener('input', autosize);
 
 function needsKey(): boolean {
-  return api.platform !== 'browser' && !!settings && !settings.hasApiKey && !settings.envApiKey;
+  return api.platform !== 'browser' && !!settings && !providerReady(settings).ok;
 }
 
 function submit(): void {
   const text = promptEl.value.trim();
   if (!text || running) return;
   if (needsKey()) {
-    showSettings(true);
+    addFeed(feedEl('err', esc(providerReady(settings!).reason ?? 'Finish setting up the AI engine.')));
+    showSettings(false);
     return;
   }
   if (mode === 'demo') resetMap();
@@ -536,7 +561,8 @@ document.addEventListener('keydown', (e) => {
 
 function applySettings(): void {
   if (!settings) return;
-  $('meta-model').textContent = MODELS.find((m) => m.id === settings!.model)?.label ?? settings.model;
+  $('meta-engine').textContent = providerInfo().short;
+  $('meta-model').textContent = modelLabel(activeModel(settings)) || '—';
   $('meta-mode').textContent = settings.permissionMode;
   setCwdText(settings.cwd);
   $('btn-voice').classList.toggle('on', settings.voice);

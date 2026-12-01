@@ -2,7 +2,7 @@
   "name": "key-hud",
   "productName": "KEY",
   "version": "0.1.0",
-  "description": "A holographic 3D command deck for the Claude Agent SDK",
+  "description": "A holographic 3D command deck for AI coding agents",
   "main": "dist/main/main.mjs",
   "private": true,
   "license": "MIT",

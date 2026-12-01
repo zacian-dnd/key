@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { AgentRunner } from './agent';
 import { loadSettings, saveSettings, toPublic } from './settings';
 import { fixPathFromLoginShell } from './shellEnv';
+import { checkClaudeLogin, listLocalModels } from './providers';
 import type { AppSettings, HudEvent, PermissionDecision } from '../shared/events';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -52,8 +53,10 @@ function createWindow(): void {
 ipcMain.handle('key:getSettings', () => toPublic(loadSettings()));
 ipcMain.handle('key:saveSettings', (_e, patch: Partial<AppSettings>) => {
   const clean: Partial<AppSettings> = {};
-  if (typeof patch.apiKey === 'string') clean.apiKey = patch.apiKey.trim();
-  if (typeof patch.model === 'string' && patch.model) clean.model = patch.model;
+  for (const k of ['apiKey', 'deepseekKey', 'localToken'] as const) if (typeof patch[k] === 'string') clean[k] = patch[k]!.trim();
+  for (const k of ['model', 'deepseekModel', 'localBaseUrl', 'localModel'] as const)
+    if (typeof patch[k] === 'string' && patch[k]!.trim()) clean[k] = patch[k]!.trim();
+  if (patch.provider && ['anthropic', 'claude-plan', 'deepseek', 'local'].includes(patch.provider)) clean.provider = patch.provider;
   if (patch.permissionMode && ['default', 'acceptEdits', 'plan', 'bypassPermissions'].includes(patch.permissionMode))
     clean.permissionMode = patch.permissionMode;
   if (typeof patch.cwd === 'string' && patch.cwd) {
@@ -79,6 +82,10 @@ ipcMain.handle('key:runTask', (_e, prompt: string) => {
 });
 ipcMain.handle('key:stop', () => runner.stop());
 ipcMain.handle('key:newSession', () => runner.newSession());
+ipcMain.handle('key:listLocalModels', (_e, baseUrl: string, token?: string) =>
+  listLocalModels(String(baseUrl ?? ''), typeof token === 'string' && token ? token : loadSettings().localToken || undefined),
+);
+ipcMain.handle('key:checkClaudeLogin', () => checkClaudeLogin(loadSettings()));
 ipcMain.handle('key:respondPermission', (_e, requestId: string, decision: PermissionDecision) =>
   runner.respondPermission(requestId, decision),
 );
