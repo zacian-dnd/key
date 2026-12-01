@@ -134,6 +134,21 @@ export interface AppSettings {
   crewMode: CrewMode;
   /** Hand work to the next member when one runs out of usage or is unreachable. */
   failover: boolean;
+  /** Every project (a star system in the galaxy view), each with its own folder and crew. */
+  projects: ProjectInfo[];
+  activeProjectId: string;
+}
+
+/** A project = one folder + its own crew. The active one is mirrored into the top-level settings. */
+export interface ProjectInfo {
+  id: string;
+  name: string;
+  cwd: string;
+  crew: CrewMember[];
+  advisorId: string | null;
+  crewMode: CrewMode;
+  failover: boolean;
+  lastUsed: number;
 }
 
 export type SecretField = 'apiKey' | 'openaiKey' | 'deepseekKey' | 'localToken';
@@ -220,6 +235,11 @@ export interface KeyApi {
   chatgptLogin(): Promise<ClaudeLoginStatus>;
   /** Re-read plan usage / balances for every crew member (emits a 'crew' event). */
   refreshUsage(): Promise<void>;
+  /** Switch to another project (star system). Refused while a task runs. */
+  selectProject(id: string): Promise<PublicSettings>;
+  /** Add a project: asks for a folder when `cwd` is omitted. Copies the current crew. */
+  addProject(cwd?: string): Promise<PublicSettings | null>;
+  removeProject(id: string): Promise<PublicSettings>;
   onEvent(cb: (e: HudEvent) => void): () => void;
   platform: string;
 }

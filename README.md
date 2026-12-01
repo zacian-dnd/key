@@ -6,15 +6,20 @@ KEY is a desktop app for **macOS and Windows** that puts several AI models to wo
 
 ![KEY mid-mission](docs/screenshot.png)
 
-Type a task, hit **ENGAGE**, and watch:
+Type a task, hit **ENGAGE**, and watch it play out in space:
 
-- **The core** — a glowing reactor in the centre is the agent. It spins up while working, turns amber when it needs your approval, green when the mission is complete, red on a fault.
-- **The project map** — every folder and file the agent touches becomes a node in a 3D force-directed graph. Files it *discovers* (via search) fade in dimly; files it *reads* light up cyan; files it *changes* turn orange and stay orange.
-- **Energy beams** — each tool call fires a beam from the agent to its target and data flows back when it finishes. A rotating lock-on reticle marks anything being worked on right now.
-- **Subsystems** — shell commands orbit a **SHELL** hub, web requests a **NETWORK** hub, MCP servers an **MCP** hub.
-- **Crew & subagents** — when the advisor delegates (or an agent spawns a subagent), a satellite core labelled with the model's name spins off and you can watch it work in parallel. A **HANDOFF** alert fires when work moves to another model.
+- **The galaxy** — every project is a **star system** in a spiral galaxy. It starts empty and grows with each project you add (**+ NEW STAR SYSTEM**). Click a system to warp into it. Each project keeps its own crew and its own shared mission log.
+
+  ![The galaxy of projects](docs/galaxy.png)
+
+- **The solar system** — the project is the **sun**. Its files are a **belt of data asteroids**: dim when merely discovered, lit cyan when read, orange (and staying orange) once changed. Every kind of tool is a **planet**: **READ**, **SCAN** (search), **FORGE** (edits), **SHELL** (commands), **NET** (web) and **MCP**.
+- **Ships** — the crew's **mothership** orbits the sun. When any agent uses a tool, its **mini ship** launches and flies to that tool's planet, then beams to the exact file it's touching; it flies home when done. Workers the advisor delegates to fly in their provider's colour, so you can watch several models working at once. A **HANDOFF** alert fires when work moves to another model.
+- **The bridge** — right-click the mothership to board it. The ★ advisor sits on the elevated command seat; each active model has its own seat as a hologram. Click a seat to edit that station (provider, model, what it does on the crew), take command, or stand it down; the empty seat adds a model.
+
+  ![The bridge](docs/bridge.png)
+
 - **CREW panel** — every model on your crew with its live state and usage left: `% left` of a Claude/ChatGPT plan window, DeepSeek balance and spend, `OUT · back in 3h` when a plan is exhausted.
-- **HUD panels** — a live activity stream, the agent's mission plan (its to-do list), telemetry (tool calls, files, tokens, cost) and a target inspector: click any node to see its full history.
+- **HUD panels** — a live activity stream, the mission plan (to-do list), telemetry and a target inspector: click any planet, asteroid or ship to see its full history.
 - **Authorization prompts** — before editing files or running commands (in the default mode), KEY asks you, showing the exact command or a diff.
 - **Optional voice** — KEY can read mission reports aloud.
 
@@ -95,6 +100,7 @@ Choose a model that's good at tool use with 32k+ context (Qwen3-Coder, GPT-OSS, 
 | Follow-up | Just type again — KEY remembers the conversation until you click **NEW SESSION** |
 | Rotate / zoom / pan | Drag / scroll / right-drag in the 3D view |
 | Inspect a node | Click it (or click an entry in the activity stream) |
+| Galaxy / system / bridge | The breadcrumb at the top · right-click the mothership to board · right-click on the bridge to leave |
 | Show all labels | **L** or **LABELS** |
 | Reset camera | **R** or **VIEW** |
 | Settings | **⌘ ,** / **Ctrl ,** or **CONFIG** |
@@ -107,6 +113,10 @@ Choose a model that's good at tool use with 32k+ context (Qwen3-Coder, GPT-OSS, 
 - **Full autonomy** — never asks. Only use it in folders you can afford to lose.
 
 **Models:** with an API key or Claude plan: Claude Opus 5.5 (default), Sonnet 5.5, Haiku 5.5 (fast and cheap), Fable 5.2. With DeepSeek: `deepseek-v4-pro` by default (type another name if DeepSeek renames its models). Locally: whatever your server has. The top bar always shows the active **ENGINE** and **MODEL**.
+
+## Your own 3D models
+
+Every object is built procedurally, but you can replace any of them with a Blender model: export a `.glb`, name it after its slot (`mothership`, `shuttle`, `bridge`, `seat-command`, `seat`, `hologram`, `sun`, `planet`), drop it into `src/renderer/public/models/` and rebuild. The size and orientation each slot expects is in [`src/renderer/public/models/README.md`](src/renderer/public/models/README.md).
 
 ## Develop
 
@@ -144,7 +154,8 @@ src/
   preload/     the safe `window.keyApi` bridge
   shared/      event types + tool→map classification (incl. shell commands)
   renderer/    the HUD
-    scene/       Three.js: agent cores, force-directed graph, beams, bloom
+    scene/       Three.js: galaxy, solar system (planets, data belt, ships),
+                 bridge interior, warp transitions; models.ts loads Blender models
     hud/         panels, modals, sound effects
     demo.ts      scripted demo mission
 ```

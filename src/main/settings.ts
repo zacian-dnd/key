@@ -2,8 +2,16 @@ import { app, safeStorage } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AppSettings, ProviderId, PublicSettings, SecretField } from '../shared/events';
+import type { AppSettings, ProjectInfo, ProviderId, PublicSettings, SecretField } from '../shared/events';
 import { defaultSkills, sanitizeCrew } from '../shared/crew';
+
+function projectName(cwd: string): string {
+  return path.basename(cwd.replace(/[\\/]+$/, '')) || cwd;
+}
+
+function newProjectId(): string {
+  return 'p_' + Math.random().toString(36).slice(2, 9);
+}
 
 const SECRET_FIELDS: SecretField[] = ['apiKey', 'openaiKey', 'deepseekKey', 'localToken'];
 const PROVIDER_IDS: ProviderId[] = ['anthropic', 'claude-plan', 'openai', 'chatgpt', 'deepseek', 'local'];
@@ -34,6 +42,8 @@ const DEFAULTS: Plain = {
   advisorId: null,
   crewMode: 'single',
   failover: true,
+  projects: [],
+  activeProjectId: '',
 };
 
 function file(): string {
@@ -63,7 +73,7 @@ export function loadSettings(): AppSettings {
   for (const f of SECRET_FIELDS) secrets[f] = decrypt(st.secretsEnc?.[f]) || st.secretsPlain?.[f] || '';
   if (!secrets.apiKey) secrets.apiKey = decrypt(st.apiKeyEnc) || st.apiKeyPlain || '';
 
-  cache = {
+  const c: AppSettings = {
     provider: st.provider && PROVIDER_IDS.includes(st.provider) ? st.provider : DEFAULTS.provider,
     model: st.model || DEFAULTS.model,
     openaiModel: st.openaiModel ?? DEFAULTS.openaiModel,
@@ -77,18 +87,122 @@ export function loadSettings(): AppSettings {
     advisorId: typeof st.advisorId === 'string' ? st.advisorId : null,
     crewMode: st.crewMode === 'advisor' ? 'advisor' : 'single',
     failover: st.failover ?? DEFAULTS.failover,
+    projects: [],
+    activeProjectId: '',
     ...secrets,
   };
   // First run on a version with crews: start with the engine that was already set up.
-  if (!cache.crew.length) {
-    cache.crew = [{ id: 'm_lead', provider: cache.provider, model: '', skills: defaultSkills(cache.provider), enabled: true }];
+  if (!c.crew.length) {
+    c.crew = [{ id: 'm_lead', provider: c.provider, model: '', skills: defaultSkills(c.provider), enabled: true }];
   }
-  if (!cache.crew.some((m) => m.id === cache!.advisorId)) cache.advisorId = cache.crew[0].id;
-  return cache;
+  if (!c.crew.some((m) => m.id === c.advisorId)) c.advisorId = c.crew[0].id;
+
+  // Projects (star systems). Older settings had a single folder + crew: that becomes the first project.
+  const projects: ProjectInfo[] = Array.isArray(st.projects)
+    ? st.projects
+        .filter((p) => p && typeof p.cwd === 'string' && typeof p.id === 'string')
+        .map((p) => {
+          const crew = sanitizeCrew(p.crew, PROVIDER_IDS);
+          return {
+            id: p.id,
+            name: typeof p.name === 'string' && p.name ? p.name : projectName(p.cwd),
+            cwd: p.cwd,
+            crew: crew.length ? crew : c.crew,
+            advisorId: typeof p.advisorId === 'string' ? p.advisorId : null,
+            crewMode: p.crewMode === 'advisor' ? 'advisor' : 'single',
+            failover: p.failover ?? true,
+            lastUsed: Number(p.lastUsed) || 0,
+          } satisfies ProjectInfo;
+        })
+    : [];
+  // Settings from before star systems had one working folder: keep it as the first system.
+  // A fresh install starts with an empty galaxy.
+  if (!projects.length && !Array.isArray(st.projects) && typeof st.cwd === 'string' && fs.existsSync(st.cwd)) {
+    projects.push({
+      id: newProjectId(),
+      name: projectName(c.cwd),
+      cwd: c.cwd,
+      crew: c.crew,
+      advisorId: c.advisorId,
+      crewMode: c.crewMode,
+      failover: c.failover,
+      lastUsed: Date.now(),
+    });
+  }
+  c.projects = projects;
+  const active = projects.find((p) => p.id === st.activeProjectId) ?? projects[0];
+  if (active) applyProject(c, active);
+  else c.activeProjectId = '';
+  cache = c;
+  return c;
+}
+
+/** Mirror a project's folder and crew into the top-level settings. */
+function applyProject(s: AppSettings, p: ProjectInfo): void {
+  if (!p.crew.some((m) => m.id === p.advisorId)) p.advisorId = p.crew[0]?.id ?? null;
+  s.activeProjectId = p.id;
+  s.cwd = p.cwd;
+  s.crew = p.crew;
+  s.advisorId = p.advisorId;
+  s.crewMode = p.crewMode;
+  s.failover = p.failover;
+}
+
+/** Copy the top-level folder/crew back into the active project. */
+function syncActiveProject(s: AppSettings): void {
+  const p = s.projects.find((x) => x.id === s.activeProjectId);
+  if (!p) return;
+  p.cwd = s.cwd;
+  p.name = projectName(s.cwd);
+  p.crew = s.crew;
+  p.advisorId = s.advisorId;
+  p.crewMode = s.crewMode;
+  p.failover = s.failover;
+  p.lastUsed = Date.now();
+}
+
+export function selectProject(id: string): AppSettings {
+  const s = loadSettings();
+  const p = s.projects.find((x) => x.id === id);
+  if (p) {
+    applyProject(s, p);
+    p.lastUsed = Date.now();
+  }
+  return saveSettings({});
+}
+
+export function addProject(cwd: string): AppSettings {
+  const s = loadSettings();
+  const existing = s.projects.find((p) => p.cwd === cwd);
+  if (existing) return selectProject(existing.id);
+  const p: ProjectInfo = {
+    id: newProjectId(),
+    name: projectName(cwd),
+    cwd,
+    crew: s.crew.map((m) => ({ ...m })),
+    advisorId: s.advisorId,
+    crewMode: s.crewMode,
+    failover: s.failover,
+    lastUsed: Date.now(),
+  };
+  s.projects.push(p);
+  applyProject(s, p);
+  return saveSettings({});
+}
+
+export function removeProject(id: string): AppSettings {
+  const s = loadSettings();
+  s.projects = s.projects.filter((p) => p.id !== id);
+  if (s.activeProjectId === id) {
+    if (s.projects[0]) applyProject(s, s.projects[0]);
+    else s.activeProjectId = ''; // the galaxy is empty again; the crew stays as the template for new systems
+  }
+  return saveSettings({});
 }
 
 export function saveSettings(patch: Partial<AppSettings>): AppSettings {
   const next = { ...loadSettings(), ...patch };
+  syncActiveProject(next);
   cache = next;
   const out: StoredSettings = {};
   const secretsEnc: Partial<Record<SecretField, string>> = {};

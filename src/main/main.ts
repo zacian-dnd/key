@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Orchestrator } from './orchestrator';
-import { loadSettings, saveSettings, toPublic } from './settings';
+import { addProject, loadSettings, removeProject, saveSettings, selectProject, toPublic } from './settings';
 import { fixPathFromLoginShell } from './shellEnv';
 import { checkClaudeLogin, listLocalModels } from './providers';
 import { chatgptLogin, checkChatgptLogin } from './codex';
@@ -20,6 +20,7 @@ function send(e: HudEvent): void {
 
 const PROVIDER_IDS = ['anthropic', 'claude-plan', 'openai', 'chatgpt', 'deepseek', 'local'];
 const crew = new Orchestrator(send);
+crew.setProject(loadSettings().activeProjectId);
 
 function createWindow(): void {
   const isMac = process.platform === 'darwin';
@@ -93,11 +94,46 @@ ipcMain.handle('key:chooseFolder', async () => {
 });
 ipcMain.handle('key:runTask', (_e, prompt: string) => {
   if (typeof prompt !== 'string' || !prompt.trim()) return;
+  const s = loadSettings();
+  if (!s.activeProjectId) {
+    send({ kind: 'error', message: 'Your galaxy is empty. Add a star system (a project folder) first: GALAXY → + NEW STAR SYSTEM.' });
+    return;
+  }
   // Don't await: events stream back over 'key:event'.
-  void crew.runTask(prompt.trim(), loadSettings());
+  void crew.runTask(prompt.trim(), s);
 });
 ipcMain.handle('key:stop', () => crew.stop());
 ipcMain.handle('key:newSession', () => crew.newSession());
+function switched(s: AppSettings) {
+  crew.setProject(s.activeProjectId);
+  crew.emitCrew(s);
+  void crew.refreshUsage(s);
+  return toPublic(s);
+}
+ipcMain.handle('key:selectProject', (_e, id: string) => {
+  if (crew.running) {
+    send({ kind: 'error', message: 'Finish or stop the current mission before switching star systems.' });
+    return toPublic(loadSettings());
+  }
+  return switched(selectProject(String(id)));
+});
+ipcMain.handle('key:addProject', async (_e, cwd?: string) => {
+  if (crew.running) {
+    send({ kind: 'error', message: 'Finish or stop the current mission before adding a star system.' });
+    return null;
+  }
+  let dir = typeof cwd === 'string' && cwd ? cwd : '';
+  if (!dir && win) {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose a project folder for the new star system', properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    dir = r.filePaths[0];
+  }
+  return dir ? switched(addProject(dir)) : null;
+});
+ipcMain.handle('key:removeProject', (_e, id: string) => {
+  if (crew.running) return toPublic(loadSettings());
+  return switched(removeProject(String(id)));
+});
 ipcMain.handle('key:refreshUsage', () => {
   crew.usage.resetMarks();
   return crew.refreshUsage(loadSettings());

@@ -47,6 +47,39 @@
         </div>
       </header>
 
+      <nav id="nav">
+        <button data-view="galaxy" title="The galaxy of all your projects">◉ GALAXY</button>
+        <span class="sep">›</span>
+        <button data-view="system" id="nav-system" title="This project's solar system">SYSTEM</button>
+        <span class="sep">›</span>
+        <button data-view="bridge" title="Board the mothership (or right-click it)">⌂ BRIDGE</button>
+      </nav>
+      <div class="view-hint" id="hint-system">RIGHT-CLICK THE MOTHERSHIP TO BOARD THE BRIDGE · CLICK A PLANET, SHIP OR ASTEROID TO INSPECT</div>
+
+      <div id="galaxy-ui">
+        <div class="gx-head"><span id="galaxy-count">EMPTY GALAXY</span><button class="engage" id="btn-add-system">+ NEW STAR SYSTEM</button></div>
+        <div class="gx-hint">Each star system is a project with its own crew. Click one to fly in.</div>
+        <div id="galaxy-empty" class="gx-empty">
+          <div class="gx-empty-title">THE GALAXY IS EMPTY</div>
+          <p>Every project you add becomes a star system — and the galaxy grows with each one.</p>
+          <button class="engage" id="btn-add-system-2">+ CREATE YOUR FIRST STAR SYSTEM</button>
+        </div>
+      </div>
+
+      <div id="bridge-ui">
+        <div class="br-head">
+          <span class="br-title">⌂ BRIDGE</span>
+          <div class="seg2 small" id="bridge-mode">
+            <button type="button" data-mode="single">SINGLE + FAILOVER</button>
+            <button type="button" data-mode="advisor">★ ADVISOR DELEGATES</button>
+          </div>
+          <label class="check"><input type="checkbox" id="bridge-failover" /> Failover</label>
+          <button class="btn" id="btn-exit-bridge">⟵ LEAVE BRIDGE</button>
+        </div>
+        <div class="gx-hint">Click a seat to edit that model's station · the empty seat adds a model · right-click to leave</div>
+      </div>
+      <aside id="station" class="panel station" hidden></aside>
+
       <aside class="panel left">
         <div class="panel-head"><span>ACTIVITY STREAM</span><button class="link-btn" id="btn-clear" title="Clear the stream">CLEAR</button></div>
         <div id="feed" class="feed"></div>

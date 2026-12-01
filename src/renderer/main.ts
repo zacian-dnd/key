@@ -18,14 +18,18 @@ import {
   type TodoItem,
   type ToolOp,
 } from '../shared/events';
-import { usageText, type CrewStatus } from '../shared/crew';
+import { memberName, usageText, type CrewStatus } from '../shared/crew';
 import { getApi } from './api';
 import { DemoRunner } from './demo';
 import { esc, fmtDuration, fmtTokens, inputSummary, md, plain } from './hud/format';
 import { modalOpen, openSettings, PermissionPrompter } from './hud/modals';
 import { Sfx } from './hud/sfx';
-import { OP_COLORS, type GNode } from './scene/graph';
-import { HoloScene } from './scene/scene';
+import { OP_COLORS, type Body } from './scene/system';
+import { Universe } from './scene/universe';
+import { PROVIDER_COLORS } from './scene/procedural';
+import { loadModels } from './scene/models';
+import { renderStation, type StationCtx } from './hud/station';
+import type { SeatRef } from './scene/bridge';
 
 // ------------------------------------------------------------------ setup
 
@@ -33,8 +37,11 @@ const api = getApi();
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 document.body.classList.add(api.platform === 'darwin' ? 'mac' : api.platform === 'win32' ? 'win' : 'other');
 
-const holo = new HoloScene($('stage'));
-const graph = holo.graph;
+// Blender models (if any were dropped into /models) must be ready before the scene is built.
+const foundModels = await loadModels();
+if (foundModels.length) console.info('KEY: using Blender models for', foundModels.join(', '));
+const uni = new Universe($('stage'));
+const sys = uni.system;
 const sfx = new Sfx();
 const params = new URLSearchParams(location.search);
 
@@ -51,7 +58,7 @@ const agentNames = new Map<string, string>([[ROOT_AGENT, 'KEY']]);
 interface ToolTrack {
   name: string;
   op: ToolOp;
-  node: GNode;
+  node: Body;
   agentId: string;
   el: HTMLDivElement;
   input: Record<string, unknown>;
@@ -145,8 +152,9 @@ function setStatus(s: UiState, note?: string): void {
   const chip = $('status-chip');
   chip.className = 'status-chip ' + s;
   $('status-text').textContent = note ?? { idle: 'STANDBY', running: 'ENGAGED', waiting: 'AWAITING AUTH', error: 'FAULT', done: 'MISSION COMPLETE' }[s];
-  graph.setAgentState(ROOT_AGENT, s === 'idle' ? 'idle' : s);
+  sys.setLeadState(s === 'idle' ? 'idle' : s);
   const busy = s === 'running' || s === 'waiting';
+  uni.galaxy.setRunning(busy ? settings?.activeProjectId ?? null : null);
   if (busy && !running) taskStart = Date.now();
   running = busy;
   $('btn-stop').hidden = !busy;
@@ -154,7 +162,7 @@ function setStatus(s: UiState, note?: string): void {
 }
 
 function updateTelemetry(): void {
-  const st = graph.stats();
+  const st = sys.stats();
   $('t-tools').textContent = String(totals.tools);
   $('t-files').textContent = String(st.files);
   $('t-written').textContent = String(st.written);
@@ -214,8 +222,10 @@ function renderTodos(todos: TodoItem[]): void {
 // ------------------------------------------------------------------ inspector
 
 const KIND_NAME: Record<string, string> = {
-  agent: 'AGENT CORE',
-  root: 'PROJECT ROOT',
+  sun: 'PROJECT STAR',
+  planet: 'TOOL PLANET',
+  mothership: 'CREW MOTHERSHIP · RIGHT-CLICK TO BOARD',
+  ship: 'MINI SHIP',
   dir: 'DIRECTORY',
   file: 'FILE',
   command: 'SHELL COMMAND',
@@ -225,7 +235,7 @@ const KIND_NAME: Record<string, string> = {
   other: 'TOOL',
 };
 
-function renderInspector(n: GNode | null): void {
+function renderInspector(n: Body | null): void {
   $('btn-unlock').hidden = !n;
   if (!n) {
     $('inspector-body').innerHTML = '<div class="empty">Click any node in the map to inspect it.</div>';
@@ -240,7 +250,8 @@ function renderInspector(n: GNode | null): void {
       const col = h.status === 'error' ? opColor('error') : opColor(h.op);
       const st = h.status === 'running' ? '…' : h.status === 'error' ? '✕' : '✓';
       const sum = h.summary ? `<br>${esc(h.summary.split('\n').slice(0, 3).join(' ⏎ ').slice(0, 180))}` : '';
-      return `<li style="--op:${col}"><span class="tl">${st} ${esc(h.tool)}</span> ${esc(h.detail.slice(0, 120))}${sum}</li>`;
+      const who = h.agent && n.kind !== 'ship' ? ` <span class="by">· ${esc(h.agent)}</span>` : '';
+      return `<li style="--op:${col}"><span class="tl">${st} ${esc(h.tool)}</span>${who} ${esc(h.detail.slice(0, 120))}${sum}</li>`;
     })
     .join('');
   $('inspector-body').innerHTML = `
@@ -251,14 +262,14 @@ function renderInspector(n: GNode | null): void {
     ${hist ? `<ul class="insp-hist">${hist}</ul>` : '<div class="empty" style="padding:0">No direct activity yet.</div>'}`;
 }
 
-holo.onSelect = (n) => renderInspector(n);
+uni.onSelectBody = (n) => renderInspector(n);
 $('btn-unlock').addEventListener('click', () => {
-  graph.select(null);
+  sys.select(null);
   renderInspector(null);
 });
 
-function refreshInspectorFor(n: GNode): void {
-  if (graph.selected === n) renderInspector(n);
+function refreshInspectorFor(n: Body): void {
+  if (sys.selected === n) renderInspector(n);
 }
 
 // ------------------------------------------------------------------ crew panel
@@ -288,10 +299,14 @@ function renderCrew(): void {
         <div class="cm-usage">${bar}${esc(text)}</div></div></li>`;
     })
     .join('');
-  // The main core wears the name of whoever leads.
-  const name = mode === 'live' ? (lead?.name ?? 'KEY').toUpperCase() : 'KEY';
+  // The lead's mini ship wears its name and colour; the mothership shows who commands.
+  const name = (lead?.name ?? 'KEY').toUpperCase();
   agentNames.set(ROOT_AGENT, name);
-  if (graph.root.labelEl.textContent !== name) graph.root.labelEl.textContent = name;
+  if (lead) sys.leadColor.setHex(PROVIDER_COLORS[lead.member.provider] ?? 0x5fe9ff);
+  const enabled = crewMembers.filter((c) => c.member.enabled).length;
+  sys.setCrewLabel(`CREW · ${enabled} ${crewMode === 'advisor' ? '· ADVISOR MODE' : ''}`.trim());
+  uni.bridge.setCrew(crewMembers, crewMode);
+  if (stationRef) showStation(stationRef);
   if (lead && mode === 'live') {
     $('meta-engine').textContent = PROVIDERS.find((p) => p.id === lead.member.provider)?.short ?? '';
     $('meta-model').textContent = lead.name.split(' · ')[0];
@@ -301,6 +316,135 @@ function renderCrew(): void {
 $('btn-usage').addEventListener('click', () => {
   $('crew').insertAdjacentHTML('afterbegin', '<li class="empty">Re-checking usage…</li>');
   void api.refreshUsage();
+});
+
+// ------------------------------------------------------------------ galaxy · system · bridge
+
+function activeProject() {
+  return settings?.projects.find((p) => p.id === settings?.activeProjectId) ?? null;
+}
+
+function syncGalaxy(): void {
+  if (!settings) return;
+  uni.galaxy.setSystems(
+    settings.projects.map((p) => ({ id: p.id, name: p.name, detail: p.cwd, crew: p.crew.filter((m) => m.enabled).length, active: p.id === settings!.activeProjectId })),
+  );
+  const ap = activeProject();
+  if (ap) sys.setProject(ap.name, ap.cwd);
+  $('nav-system').textContent = ap ? ap.name.toUpperCase() : 'NO SYSTEM';
+  $('galaxy-empty').hidden = settings.projects.length > 0;
+  $('galaxy-count').textContent = settings.projects.length
+    ? `${settings.projects.length} STAR SYSTEM${settings.projects.length === 1 ? '' : 'S'}`
+    : 'EMPTY GALAXY';
+}
+
+uni.onViewChange = (v) => {
+  document.querySelectorAll<HTMLButtonElement>('#nav [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  if (v !== 'bridge') hideStation();
+};
+
+uni.onEnterSystem = async (id) => {
+  if (!settings) return;
+  if (id !== settings.activeProjectId) {
+    if (running) {
+      addFeed(feedEl('err', 'Finish or stop the current mission before travelling to another star system.'));
+      return;
+    }
+    settings = await api.selectProject(id);
+    applySettings();
+    resetMap();
+    feed.innerHTML = '';
+    addFeed(feedEl('think', `ENTERING ${esc(activeProject()?.name.toUpperCase() ?? 'SYSTEM')} · ${esc(activeProject()?.cwd ?? '')}`));
+  }
+  await uni.enterSystem(id);
+};
+
+async function addStarSystem(): Promise<void> {
+  if (running) return;
+  const next = await api.addProject();
+  if (!next) return;
+  settings = next;
+  applySettings();
+  resetMap();
+  feed.innerHTML = '';
+  const ap = activeProject();
+  addFeed(feedEl('think', `NEW STAR SYSTEM · ${esc(ap?.name.toUpperCase() ?? '')} · ${esc(ap?.cwd ?? '')}`));
+  sfx.engage();
+  if (ap) await uni.enterSystem(ap.id);
+}
+
+$('btn-add-system').addEventListener('click', () => void addStarSystem());
+$('btn-add-system-2').addEventListener('click', () => void addStarSystem());
+document.querySelectorAll<HTMLButtonElement>('#nav [data-view]').forEach((b) =>
+  b.addEventListener('click', () => {
+    const v = b.dataset.view;
+    const id = settings?.activeProjectId ?? null;
+    if (v === 'galaxy') void uni.toGalaxy(id);
+    else if (v === 'system') {
+      if (!id && mode !== 'demo') return;
+      if (uni.view === 'bridge') void uni.exitBridge();
+      else if (uni.view === 'galaxy') void uni.enterSystem(id);
+    } else if (v === 'bridge') {
+      if (uni.view === 'galaxy' && id) void uni.enterSystem(id).then(() => uni.board());
+      else void uni.board();
+    }
+  }),
+);
+$('btn-exit-bridge').addEventListener('click', () => void uni.exitBridge());
+
+// ---- bridge stations: click a seat to edit what that model does
+let stationRef: SeatRef | null = null;
+
+function stationCtx(): StationCtx {
+  return {
+    settings: settings!,
+    members: crewMembers,
+    mode: crewMode,
+    save: async (patch) => {
+      if (mode === 'demo') {
+        addFeed(feedEl('think', 'DEMO CREW · CHANGES ARE NOT SAVED'));
+        return;
+      }
+      settings = await api.saveSettings(patch);
+      applySettings();
+    },
+    close: () => {
+      uni.bridge.selected = null;
+      hideStation();
+    },
+  };
+}
+
+function showStation(ref: SeatRef): void {
+  if (!settings) return;
+  stationRef = ref;
+  $('station').hidden = false;
+  renderStation($('station'), ref, stationCtx());
+}
+
+function hideStation(): void {
+  stationRef = null;
+  $('station').hidden = true;
+}
+
+uni.onSeat = (ref) => (ref ? showStation(ref) : hideStation());
+
+function renderBridgeHeader(): void {
+  const m = settings?.crewMode ?? crewMode;
+  document.querySelectorAll<HTMLButtonElement>('#bridge-mode [data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+  ($('bridge-failover') as HTMLInputElement).checked = settings?.failover ?? true;
+}
+document.querySelectorAll<HTMLButtonElement>('#bridge-mode [data-mode]').forEach((b) =>
+  b.addEventListener('click', async () => {
+    if (!settings || mode === 'demo') return;
+    settings = await api.saveSettings({ crewMode: b.dataset.mode as 'single' | 'advisor' });
+    applySettings();
+  }),
+);
+$('bridge-failover').addEventListener('change', async (e) => {
+  if (!settings || mode === 'demo') return;
+  settings = await api.saveSettings({ failover: (e.target as HTMLInputElement).checked });
+  applySettings();
 });
 
 // ------------------------------------------------------------------ voice
@@ -336,7 +480,7 @@ function discoverFiles(summary: string): void {
     if (!looksLikePath(line)) continue;
     const rel = relPath(line, cwd);
     if (rel.startsWith('~ext/') || rel === '.') continue;
-    graph.addSeenFile(rel);
+    sys.addSeenFile(rel);
     added++;
   }
 }
@@ -347,11 +491,8 @@ function handle(e: HudEvent): void {
       cwd = e.cwd;
       $('meta-model').textContent = modelLabel(e.model);
       $('meta-mode').textContent = e.permissionMode;
-      const rootDir = graph.ensureTarget({ kind: 'dir', key: '.', label: 'project' });
       const name = e.cwd.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? 'project';
-      rootDir.label = name.toUpperCase();
-      rootDir.detail = e.cwd;
-      rootDir.labelEl.textContent = rootDir.label;
+      sys.setProject(name, e.cwd);
       setCwdText(e.cwd);
       return;
     }
@@ -362,7 +503,7 @@ function handle(e: HudEvent): void {
       if (e.state !== 'waiting' && e.state !== 'running') prompter.cancelAll();
       return;
     case 'thinking': {
-      graph.nodes.get('agent:' + e.agentId)?.core?.kick(0.8);
+      sys.thinking(e.agentId);
       if (!lastThinkEl) {
         const el = feedEl('think', `${esc(agentLabel(e.agentId))} · ANALYZING`);
         addFeed(el);
@@ -373,13 +514,12 @@ function handle(e: HudEvent): void {
     case 'text': {
       const sub = e.agentId !== ROOT_AGENT;
       addFeed(feedEl('say' + (sub ? ' sub' : ''), `<div class="who">${esc(agentLabel(e.agentId))}</div><div class="txt">${md(e.text)}</div>`));
-      graph.nodes.get('agent:' + e.agentId)?.core?.kick(0.5);
+      sys.thinking(e.agentId);
       return;
     }
     case 'tool_start': {
       totals.tools++;
       opCounts[e.op] = (opCounts[e.op] ?? 0) + 1;
-      const agent = graph.ensureAgent(e.agentId, e.agentId === ROOT_AGENT ? null : ROOT_AGENT, agentLabel(e.agentId));
       const sub = e.agentId !== ROOT_AGENT;
       const color = OP_COLORS[e.op];
       const summary = inputSummary(e.name, e.input) || e.target.detail || e.target.label;
@@ -394,34 +534,24 @@ function handle(e: HudEvent): void {
       el.style.setProperty('--op', hex(color));
       addFeed(el);
 
-      let node: GNode;
+      void color;
+      let node: Body;
       if (e.op === 'spawn') {
-        node = agent; // the new core arrives with agent_spawn
-      } else if (e.op === 'plan') {
-        node = agent;
-        agent.core?.kick(0.6);
+        node = sys.mothership; // the worker's ship launches with agent_spawn
+        sys.kickMother(0.8);
       } else {
-        node = graph.ensureTarget(e.target);
-        graph.record(node, { t: Date.now(), tool: e.name, op: e.op, detail: summary, status: 'running' });
-        graph.lock(e.id, node, color);
-        graph.pulse(agent, node, color, {
-          onArrive: () => {
-            graph.flash(node, color);
-            graph.shock(node, color, node.kind === 'dir' || node.kind === 'root' ? 4 : 2.2);
-            if (e.op === 'write') {
-              node.written = true;
-              sfx.write();
-            }
-            updateTelemetry();
-          },
+        // the agent's mini ship flies to the tool's planet (and beams to the file)
+        node = sys.toolStart(e.id, e.agentId, agentLabel(e.agentId).split(' · ')[0], e.name, e.op, e.target, summary, () => {
+          sfx.write();
+          updateTelemetry();
         });
         refreshInspectorFor(node);
       }
       sfx.tick();
       el.addEventListener('click', () => {
         el.classList.toggle('open');
-        graph.select(node);
-        holo.focus(node);
+        sys.select(node);
+        uni.focus(node);
         renderInspector(node);
       });
       tools.set(e.id, { name: e.name, op: e.op, node, agentId: e.agentId, el, input: e.input });
@@ -432,31 +562,15 @@ function handle(e: HudEvent): void {
       const t = tools.get(e.id);
       if (!t) return;
       tools.delete(e.id);
-      graph.unlock(e.id);
       const st = t.el.querySelector('.st')!;
       st.className = 'st ' + (e.isError ? 'err' : 'ok');
       st.textContent = e.isError ? '✕' : '✓';
       if (e.summary) t.el.querySelector('.details')!.insertAdjacentHTML('beforeend', `<pre>${esc(e.summary.slice(0, 3000))}</pre>`);
-      const rec = t.node.history.find((h) => h.status === 'running' && h.tool === t.name);
-      if (rec) {
-        rec.status = e.isError ? 'error' : 'ok';
-        rec.summary = e.summary;
-      }
-      const agent = graph.nodes.get('agent:' + t.agentId) ?? graph.root;
       if (t.op === 'spawn') {
-        const subCore = graph.nodes.get('agent:' + e.id);
-        subCore?.core?.setState(e.isError ? 'error' : 'done');
-        if (subCore) graph.pulse(subCore, agent, OP_COLORS.spawn, { dur: 0.6, width: 0.7 });
-      } else if (e.isError) {
-        t.node.error = true;
-        graph.flash(t.node, OP_COLORS.error);
-        graph.shock(t.node, OP_COLORS.error, 3);
-        sfx.error();
-      } else if (t.node !== agent) {
-        t.node.error = false;
-        if (t.op === 'read' || t.op === 'search' || t.op === 'fetch' || t.op === 'exec') {
-          graph.pulse(t.node, agent, OP_COLORS.return, { dur: 0.5, width: 0.45 });
-        }
+        sys.agentDone(e.id, e.isError); // the worker's ship flies home
+      } else {
+        sys.toolEnd(e.id, e.isError, e.summary);
+        if (e.isError) sfx.error();
       }
       const cmd = typeof t.input.command === 'string' ? t.input.command.trim() : '';
       const shellSearch = t.name === 'Bash' && t.op === 'search' && !/^(ls|tree|du)\b/.test(cmd);
@@ -468,12 +582,14 @@ function handle(e: HudEvent): void {
     case 'agent_spawn': {
       const label = e.subagentType === 'CREW' ? e.description : (e.subagentType ? e.subagentType + ' · ' : '') + e.description;
       agentNames.set(e.id, label.toUpperCase().slice(0, e.subagentType === 'CREW' ? 48 : 34));
-      const parent = graph.ensureAgent(e.parentId, e.parentId === ROOT_AGENT ? null : ROOT_AGENT, agentLabel(e.parentId));
-      const core = graph.ensureAgent(e.id, e.parentId, agentNames.get(e.id)!);
-      core.core?.setState('running');
-      graph.pulse(parent, core, OP_COLORS.spawn, { width: 1.2, onArrive: () => graph.shock(core, OP_COLORS.spawn, 3.5) });
+      // crew workers fly in their provider's colour; built-in subagents in violet
+      const member = e.subagentType === 'CREW' ? crewMembers.find((c) => e.description.startsWith(c.name)) : undefined;
+      const color = member ? PROVIDER_COLORS[member.member.provider] ?? 0xb48cff : OP_COLORS.spawn;
+      // ship labels stay short: just the model (the full task is in the feed and inspector)
+      sys.spawnAgent(e.id, e.parentId, (member ? member.name.split(' · ')[0] : agentNames.get(e.id)!).toUpperCase().slice(0, 28), color);
+      const ship = sys.bodies.get('ship:' + e.id);
       const t = tools.get(e.id);
-      if (t) t.node = core;
+      if (t && ship) t.node = ship;
       updateTelemetry();
       return;
     }
@@ -525,8 +641,9 @@ function handle(e: HudEvent): void {
     }
     case 'handoff': {
       addFeed(feedEl('handoff', `<div class="who">HANDOFF</div>${esc(e.from)} is ${esc(e.reason)} → <strong>${esc(e.to)}</strong> takes over with the full mission context.`));
-      graph.shock(graph.root, 0xffb547, 7);
-      graph.root.core?.kick(1.2);
+      sys.shock(sys.worldPos(sys.mothership), 0xffb547, 7);
+      sys.flashBody(sys.mothership, 0xffb547);
+      sys.kickMother(1.4);
       sfx.alert();
       return;
     }
@@ -589,6 +706,8 @@ function startDemo(): void {
   if (running) return;
   resetMap();
   mode = 'demo';
+  if (uni.view !== 'system') uni.show('system');
+  sys.setProject('AURORA', '/Users/you/projects/aurora');
   const text = 'Add a dark mode toggle to the settings page and make sure the tests pass.';
   addFeed(feedEl('user', `<div class="who">OPERATOR · DEMO</div>${esc(text)}`));
   sfx.engage();
@@ -607,7 +726,7 @@ function stop(): void {
 }
 
 function resetMap(): void {
-  graph.reset();
+  sys.reset();
   tools.clear();
   agentNames.clear();
   agentNames.set(ROOT_AGENT, 'KEY');
@@ -643,10 +762,10 @@ $('chip-folder').addEventListener('click', async () => {
   addFeed(feedEl('think', 'WORKING FOLDER · ' + esc(p)));
 });
 $('btn-clear').addEventListener('click', () => (feed.innerHTML = ''));
-$('btn-view').addEventListener('click', () => holo.resetView());
+$('btn-view').addEventListener('click', () => uni.resetView());
 $('btn-labels').addEventListener('click', () => {
-  graph.showAllLabels = !graph.showAllLabels;
-  $('btn-labels').classList.toggle('on', graph.showAllLabels);
+  sys.showAllLabels = !sys.showAllLabels;
+  $('btn-labels').classList.toggle('on', sys.showAllLabels);
 });
 $('btn-sound').addEventListener('click', () => {
   sfx.enabled = !sfx.enabled;
@@ -679,7 +798,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     showSettings(false);
   } else if (!typing && e.key.toLowerCase() === 'l') $('btn-labels').click();
-  else if (!typing && e.key.toLowerCase() === 'r') holo.resetView();
+  else if (!typing && e.key.toLowerCase() === 'r') uni.resetView();
   else if (!typing && e.key === '/') {
     e.preventDefault();
     promptEl.focus();
@@ -693,6 +812,21 @@ function applySettings(): void {
   $('meta-mode').textContent = settings.permissionMode;
   setCwdText(settings.cwd);
   $('btn-voice').classList.toggle('on', settings.voice);
+  syncGalaxy();
+  renderBridgeHeader();
+  // Without the desktop app there are no crew events: seat the crew from settings.
+  if (api.platform === 'browser' && mode === 'live') {
+    crewMode = settings.crewMode;
+    crewMembers = settings.crew.map((m) => ({
+      member: m,
+      name: memberName(settings!, m),
+      ready: true,
+      usage: {},
+      role: m.id === settings!.advisorId ? 'advisor' : 'member',
+      state: 'idle',
+    }));
+    renderCrew();
+  }
   cwd = settings.cwd;
 }
 
@@ -738,7 +872,14 @@ async function boot(): Promise<void> {
   setTimeout(() => $('boot').remove(), 800);
 
   addFeed(feedEl('think', 'SYSTEMS ONLINE · AWAITING ORDERS'));
+  const hasSystems = (settings?.projects.length ?? 0) > 0;
+  if (params.has('galaxy')) uni.show('galaxy');
+  else if (params.has('bridge')) {
+    uni.show('system');
+    void uni.board();
+  } else uni.show(hasSystems || params.has('demo') ? 'system' : 'galaxy');
   if (params.has('demo')) startDemo();
+  else if (!hasSystems) addFeed(feedEl('think', 'THE GALAXY IS EMPTY · ADD A STAR SYSTEM TO BEGIN'));
   else if (needsKey()) showSettings(true);
   else promptEl.focus();
 }

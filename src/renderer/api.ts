@@ -19,10 +19,21 @@ export function getApi(): KeyApi {
     permissionMode: 'default',
     cwd: '/Users/you/projects/aurora',
     voice: false,
-    crew: [{ id: 'm_lead', provider: 'anthropic', model: '', skills: 'Strong all-round coder and planner.', enabled: true }],
+    crew: [
+      { id: 'm_lead', provider: 'claude-plan', model: 'claude-opus-5-5', skills: 'Plans the work and reviews the others.', enabled: true },
+      { id: 'm_haiku', provider: 'claude-plan', model: 'claude-haiku-5-5', skills: 'Cheapest — Blender Python scripts, bulk edits.', enabled: true },
+      { id: 'm_gpt', provider: 'chatgpt', model: '', skills: 'Strong coder; second opinion.', enabled: true },
+      { id: 'm_ds', provider: 'deepseek', model: 'deepseek-v4-flash', skills: 'Very cheap: tests and refactors.', enabled: true },
+    ],
     advisorId: 'm_lead',
-    crewMode: 'single',
+    crewMode: 'advisor',
     failover: true,
+    projects: [
+      { id: 'p_aurora', name: 'aurora', cwd: '/Users/you/projects/aurora', crew: [], advisorId: null, crewMode: 'advisor', failover: true, lastUsed: 0 },
+      { id: 'p_orbit', name: 'blender-orbit', cwd: '/Users/you/projects/blender-orbit', crew: [], advisorId: null, crewMode: 'advisor', failover: true, lastUsed: 0 },
+      { id: 'p_shop', name: 'nebula-shop', cwd: '/Users/you/projects/nebula-shop', crew: [], advisorId: null, crewMode: 'single', failover: true, lastUsed: 0 },
+    ],
+    activeProjectId: 'p_aurora',
     hasApiKey: false,
     hasOpenaiKey: false,
     hasDeepseekKey: false,
@@ -57,6 +68,13 @@ export function getApi(): KeyApi {
     checkChatgptLogin: async () => ({ signedIn: false, detail: 'Sign-in check needs the desktop app.' }),
     chatgptLogin: async () => ({ signedIn: false, detail: 'Signing in needs the desktop app.' }),
     refreshUsage: async () => {},
+    selectProject: async (id) => {
+      const p = settings.projects.find((x) => x.id === id);
+      if (p) settings = { ...settings, activeProjectId: id, cwd: p.cwd };
+      return settings;
+    },
+    addProject: async () => null,
+    removeProject: async () => settings,
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);

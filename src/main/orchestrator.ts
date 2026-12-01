@@ -42,6 +42,9 @@ interface RunCtx {
 export class Orchestrator {
   private slots: Slot[] = [];
   private log = new MissionLog();
+  /** Each project (star system) keeps its own shared mission log. */
+  private logs = new Map<string, MissionLog>();
+  private projectId = '';
   private crewServer = new CrewServer();
   readonly usage: UsageTracker;
   private busy = false;
@@ -75,6 +78,17 @@ export class Orchestrator {
     slot.runner = engine === 'codex' ? new CodexRunner(emit) : new AgentRunner(emit, key);
     this.slots.push(slot);
     return slot;
+  }
+
+  /** Switch to another project: its own mission log; model sessions restart in the new folder. */
+  setProject(id: string): void {
+    if (id === this.projectId) return;
+    if (this.projectId) this.logs.set(this.projectId, this.log);
+    this.projectId = id;
+    this.log = this.logs.get(id) ?? new MissionLog();
+    for (const s of this.slots) s.runner.newSession();
+    // Models joining this project are briefed from its log on their first turn.
+    this.lastLeadId = null;
   }
 
   newSession(): void {
