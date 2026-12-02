@@ -166,7 +166,7 @@ npm run dist:mac   # build a .dmg   (run on a Mac)
 npm run dist:win   # build an installer (run on Windows)
 ```
 
-**Publishing a release:** write the notes in `release-notes/vX.Y.Z.md`, then run `npm version X.Y.Z` (or `npm version minor`) and `git push --follow-tags`. The tag builds every installer and publishes them, with checksums, on the Releases page.
+**Publishing a release:** set the version (`npm version minor --no-git-tag-version`, or edit `package.json`), write the notes in `release-notes/vX.Y.Z.md` and push. Then on GitHub open **Actions → Build installers → Run workflow**, tick **publish**, and run it. Pushing a `vX.Y.Z` tag does the same. CI builds every installer and publishes them on the Releases page with checksums and the notes.
 
 Open `dist/renderer/index.html?demo=1` through `npx vite preview` to work on the HUD in a normal browser with the demo running.
 
