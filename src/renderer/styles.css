@@ -2161,3 +2161,12 @@ body.replaying #reticle {
 body.replaying #btn-stop {
   display: none;
 }
+#btn-update {
+  color: var(--bg);
+  background: var(--green);
+  border-color: var(--green);
+  text-decoration: none;
+}
+#btn-update[hidden] {
+  display: none;
+}

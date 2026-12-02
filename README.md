@@ -45,16 +45,16 @@ Every model gets the same project context: KEY keeps one **shared mission log** 
 
 ### Download a build
 
-Every push to this repository builds installers automatically:
+Get the latest installer from the **[Releases page](https://github.com/zacian-dnd/key/releases/latest)**:
 
-1. Open the repo on GitHub → **Actions** → the latest **Build installers** run.
-2. Scroll to **Artifacts** and download the one for your computer:
-   - `KEY-mac-arm64` — Macs with Apple Silicon (M1/M2/M3/M4…)
-   - `KEY-mac-x64` — Intel Macs
-   - `KEY-windows-x64` — Windows 10/11
-3. Unzip it and run the installer inside.
+- `KEY-…-mac-arm64.dmg` — Macs with Apple Silicon (M1/M2/M3/M4…)
+- `KEY-…-mac-x64.dmg` — Intel Macs
+- `KEY-…-windows-x64-setup.exe` — Windows 10/11
+- `KEY-…-linux-x64.AppImage` — Linux
 
-Pushing a tag like `v0.1.0` also publishes these files on the **Releases** page.
+KEY shows a green **UPDATE** button in the top bar when a newer release is out.
+
+(Every push also builds installers: **Actions** → the latest **Build installers** run → **Artifacts**.)
 
 **First launch on macOS:** the app isn't notarized by Apple, so macOS blocks it the first time. Drag KEY to Applications, try to open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**. If macOS says the app is "damaged", run this once in Terminal:
 
@@ -165,6 +165,8 @@ npm test           # unit tests
 npm run dist:mac   # build a .dmg   (run on a Mac)
 npm run dist:win   # build an installer (run on Windows)
 ```
+
+**Publishing a release:** write the notes in `release-notes/vX.Y.Z.md`, then run `npm version X.Y.Z` (or `npm version minor`) and `git push --follow-tags`. The tag builds every installer and publishes them, with checksums, on the Releases page.
 
 Open `dist/renderer/index.html?demo=1` through `npx vite preview` to work on the HUD in a normal browser with the demo running.
 

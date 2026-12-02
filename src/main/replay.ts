@@ -8,7 +8,7 @@ import { slimEvent } from './remote.ts';
 import type { ReplayFrame, ReplaySummary } from '../shared/missions.ts';
 export type { ReplayFrame, ReplaySummary };
 
-const SKIP = new Set<HudEvent['kind']>(['crew', 'remote', 'login_url', 'spend', 'permission_request', 'permission_cancelled', 'project']);
+const SKIP = new Set<HudEvent['kind']>(['crew', 'remote', 'login_url', 'update', 'spend', 'permission_request', 'permission_cancelled', 'project']);
 
 export class MissionRecorder {
   private dir: string;

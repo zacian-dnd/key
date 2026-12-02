@@ -66,6 +66,7 @@ export type HudEvent =
   | { kind: 'spend'; amount: number; currency: string; balance?: number }
   /** A non-fatal engine message (reconnecting, fallbacks...). */
   | { kind: 'notice'; message: string }
+  | { kind: 'update'; version: string; url: string }
   /** OpenAI's sign-in page, in case Codex couldn't open the browser itself. */
   | { kind: 'login_url'; url: string }
   /** Who is on the crew, who's working, and how much usage each has left. */

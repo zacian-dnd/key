@@ -6,6 +6,7 @@ import { addProject, loadSettings, missionPrefsOf, removeProject, saveMissionPre
 import { MissionRecorder } from './replay';
 import { initRepo } from './checkpoints';
 import { StatsStore } from './stats';
+import { checkForUpdate } from './updates';
 import { fixPathFromLoginShell } from './shellEnv';
 import { checkClaudeLogin, listLocalModels } from './providers';
 import { chatgptLogin, checkChatgptLogin } from './codex';
@@ -198,7 +199,14 @@ function createWindow(): void {
     },
   });
   win.once('ready-to-show', () => win?.show());
-  win.webContents.on('did-finish-load', () => void crew.refreshUsage(loadSettings()));
+  win.webContents.on('did-finish-load', () => {
+    void crew.refreshUsage(loadSettings());
+    // a newer release on GitHub? show an UPDATE button (never in dev builds)
+    if (app.isPackaged)
+      void checkForUpdate(app.getVersion()).then((u) => {
+        if (u) send({ kind: 'update', version: u.version, url: u.url });
+      });
+  });
 
   // Open external links in the user's browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {

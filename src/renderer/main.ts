@@ -748,6 +748,15 @@ function handle(e: HudEvent): void {
       if (line) line.innerHTML = `Finish signing in on OpenAI’s page in your browser… <a href="${esc(e.url)}" target="_blank" rel="noopener">Didn’t open? Click here.</a>`;
       return;
     }
+    case 'update': {
+      const b = $<HTMLAnchorElement>('btn-update');
+      b.href = e.url;
+      b.textContent = `UPDATE · v${e.version}`;
+      b.title = `KEY ${e.version} is out — open the download page`;
+      b.hidden = false;
+      addFeed(feedEl('think', `KEY ${esc(e.version)} IS AVAILABLE · CLICK UPDATE IN THE TOP BAR`));
+      return;
+    }
     case 'mission':
       if (mode === 'replay' || e.projectId !== settings?.activeProjectId) return;
       mission = e.mission;
