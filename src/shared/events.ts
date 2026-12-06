@@ -152,6 +152,8 @@ export interface AppSettings {
   mission: MissionPrefs;
   /** Every project (a star system in the galaxy view), each with its own folder and crew. */
   projects: ProjectInfo[];
+  /** Skills (by name) the user switched off. */
+  skillsOff: string[];
   activeProjectId: string;
   /** Phone Link: serve the phone remote on this computer's network. */
   remoteEnabled: boolean;
@@ -257,6 +259,8 @@ export interface ClaudeLoginStatus {
 export const ROOT_AGENT = 'root';
 
 /** Bridge exposed by the preload script as `window.keyApi`. */
+import type { PortRequest, PortResult, PortScan, SkillInfo } from './skills';
+
 export interface KeyApi {
   getSettings(): Promise<PublicSettings>;
   saveSettings(patch: Partial<AppSettings>): Promise<PublicSettings>;
@@ -301,6 +305,22 @@ export interface KeyApi {
   syncInstructionsNow(prefer?: string): Promise<{ action: 'none' | 'synced' | 'conflict'; message: string; files?: string[] }>;
   /** Track record per kind of task, for one crew member. */
   memberStats(provider: string, model: string): Promise<Record<string, { runs: number; ok: number; fail: number; rejected: number }>>;
+  /** Skills: KEY's library plus other tools' skills, for the current project. */
+  listSkills(): Promise<SkillInfo[]>;
+  /** The SKILL.md of a library skill (null when it's gone). */
+  readSkill(name: string): Promise<string | null>;
+  /** Create a skill (no `previous`) or edit one; `raw` saves a whole SKILL.md. */
+  saveSkill(p: { name: string; description?: string; body?: string; raw?: string; previous?: string }): Promise<{ ok: boolean; error?: string; skill?: SkillInfo }>;
+  deleteSkill(name: string): Promise<void>;
+  setSkillEnabled(name: string, enabled: boolean): Promise<PublicSettings>;
+  /** Pick a skill folder (or a folder of skills) and copy it into the library. */
+  importSkills(kind: 'folder' | 'file'): Promise<{ imported: string[]; errors: string[] } | null>;
+  /** Copy another tool's skill into KEY's library. */
+  copySkillToLibrary(dir: string): Promise<{ ok: boolean; error?: string }>;
+  showSkill(dir: string): Promise<void>;
+  /** Projects (and skills) from Claude Code, Codex, Cursor, VS Code… on this computer. */
+  scanForeignProjects(): Promise<PortScan>;
+  portProjects(req: PortRequest): Promise<PortResult>;
   onEvent(cb: (e: HudEvent) => void): () => void;
   platform: string;
 }

@@ -1,8 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Orchestrator } from './orchestrator';
-import { addProject, loadSettings, missionPrefsOf, removeProject, saveMissionPrefs, saveSettings, selectProject, toPublic } from './settings';
+import { addProject, addProjects, loadSettings, missionPrefsOf, removeProject, saveMissionPrefs, saveSettings, selectProject, toPublic } from './settings';
 import { MissionRecorder } from './replay';
 import { initRepo } from './checkpoints';
 import { StatsStore } from './stats';
@@ -14,6 +15,9 @@ import { type AppSettings, type HudEvent, type PermissionDecision, type RemoteIn
 import { newPairingKey, RemoteServer, remoteUrls, sendNtfy } from './remote';
 import { inputSummary } from '../renderer/hud/format';
 import { sanitizeCrew } from '../shared/crew';
+import { findSkillDirs } from './skills';
+import { pastRequests, scanForeignProjects } from './port';
+import type { PortRequest, PortResult } from '../shared/skills';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let win: BrowserWindow | null = null;
@@ -295,6 +299,7 @@ ipcMain.handle('key:addProject', async (_e, cwd?: string) => {
 });
 ipcMain.handle('key:removeProject', (_e, id: string) => {
   if (crew.running) return toPublic(loadSettings());
+  crew.prior.remove(String(id));
   return switched(removeProject(String(id)));
 });
 ipcMain.handle('key:refreshUsage', () => {
@@ -344,6 +349,138 @@ ipcMain.handle('key:syncInstructionsNow', (_e, prefer?: string) => {
   return r;
 });
 ipcMain.handle('key:memberStats', (_e, provider: string, model: string) => crew.stats.all(StatsStore.key(String(provider), String(model))));
+
+// ---------------------------------------------------------------- skills
+
+const skillErr = (e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) });
+const userData = app.getPath('userData');
+/** Only folders that really hold a skill can be revealed or copied. */
+const isSkillDir = (dir: unknown): dir is string => typeof dir === 'string' && path.isAbsolute(dir) && findSkillDirs(dir, 0).length === 1;
+
+ipcMain.handle('key:listSkills', () => {
+  const s = loadSettings();
+  return crew.skills.all(s.skillsOff, s.cwd);
+});
+ipcMain.handle('key:readSkill', (_e, name: string) => {
+  try {
+    return crew.skills.read(String(name));
+  } catch {
+    return null;
+  }
+});
+ipcMain.handle('key:saveSkill', (_e, p: { name?: string; description?: string; body?: string; raw?: string; previous?: string }) => {
+  try {
+    const skill =
+      typeof p?.raw === 'string' && p.previous
+        ? crew.skills.saveRaw(String(p.previous), p.raw)
+        : crew.skills.save(String(p?.name ?? ''), String(p?.description ?? ''), String(p?.body ?? ''), p?.previous ? String(p.previous) : undefined);
+    if (p?.previous && p.previous !== skill.name) {
+      const off = loadSettings().skillsOff;
+      if (off.includes(p.previous)) saveSettings({ skillsOff: off.map((n) => (n === p.previous ? skill.name : n)) });
+    }
+    return { ok: true, skill };
+  } catch (e) {
+    return skillErr(e);
+  }
+});
+ipcMain.handle('key:deleteSkill', (_e, name: string) => {
+  crew.skills.remove(String(name));
+  const off = loadSettings().skillsOff;
+  if (off.includes(name)) saveSettings({ skillsOff: off.filter((n) => n !== name) });
+});
+ipcMain.handle('key:setSkillEnabled', (_e, name: string, enabled: boolean) => {
+  const off = loadSettings().skillsOff.filter((n) => n !== name);
+  if (!enabled) off.push(String(name));
+  return toPublic(saveSettings({ skillsOff: off }));
+});
+ipcMain.handle('key:importSkills', async (_e, kind: 'folder' | 'file') => {
+  if (!win) return null;
+  const r = await dialog.showOpenDialog(win, {
+    title: kind === 'file' ? 'Choose a skill archive (.zip or .skill)' : 'Choose a skill folder (with SKILL.md), or a folder of skills',
+    properties: kind === 'file' ? ['openFile', 'multiSelections'] : ['openDirectory', 'multiSelections'],
+    ...(kind === 'file' ? { filters: [{ name: 'Skills', extensions: ['zip', 'skill'] }] } : {}),
+  });
+  if (r.canceled || !r.filePaths.length) return null;
+  const imported: string[] = [];
+  const errors: string[] = [];
+  for (const f of r.filePaths) {
+    const x = await crew.skills.importPath(f);
+    imported.push(...x.imported.map((s) => s.name));
+    errors.push(...x.errors);
+  }
+  return { imported, errors };
+});
+ipcMain.handle('key:copySkillToLibrary', (_e, dir: string) => {
+  if (!isSkillDir(dir) || path.resolve(dir).startsWith(crew.skills.dir)) return { ok: false, error: 'Not a skill folder.' };
+  try {
+    crew.skills.importDir(dir);
+    return { ok: true };
+  } catch (e) {
+    return skillErr(e);
+  }
+});
+ipcMain.handle('key:showSkill', (_e, dir: string) => {
+  if (isSkillDir(dir)) shell.showItemInFolder(path.join(dir, 'SKILL.md'));
+  else if (!dir) {
+    // '' = the library folder itself
+    fs.mkdirSync(crew.skills.dir, { recursive: true });
+    void shell.openPath(crew.skills.dir);
+  }
+});
+
+// ---------------------------------------------------------------- port projects from other tools
+
+const portExclude = () => [path.join(userData, 'worktrees'), userData];
+ipcMain.handle('key:scanForeignProjects', () => {
+  const s = loadSettings();
+  const projects = scanForeignProjects({ known: s.projects.map((p) => p.cwd), exclude: portExclude() });
+  const lib = new Set(crew.skills.list().map((x) => x.name));
+  // only the user's own skill folders (project ones travel with their project)
+  const skills = crew.skills.all([], null).filter((x) => x.source !== 'key' && !lib.has(x.name));
+  return { projects, skills };
+});
+ipcMain.handle('key:portProjects', async (_e, req: PortRequest): Promise<PortResult> => {
+  const res: PortResult = { added: 0, skipped: 0, skills: 0, history: 0, errors: [] };
+  if (crew.running) {
+    res.errors.push('Finish or stop the current mission first.');
+    return res;
+  }
+  // re-scan: only folders the scan really found can be added
+  const s0 = loadSettings();
+  const found = new Map(scanForeignProjects({ known: s0.projects.map((p) => p.cwd), exclude: portExclude() }).map((p) => [p.path, p]));
+  const want = (Array.isArray(req?.paths) ? req.paths : []).map(String).filter((p) => found.has(p));
+  res.skipped = (req?.paths?.length ?? 0) - want.length;
+  const { settings, ids, added } = addProjects(want.map((p) => ({ cwd: p, lastUsed: found.get(p)!.lastUsed })));
+  res.added = added;
+  if (req?.history) {
+    for (const p of want) {
+      const id = ids.get(p);
+      if (!id) continue;
+      try {
+        const reqs = pastRequests(p);
+        if (reqs.length) {
+          crew.prior.set(id, reqs);
+          res.history += reqs.length;
+        }
+      } catch (e) {
+        res.errors.push(`${path.basename(p)}: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+  }
+  const validSkills = new Set(crew.skills.all([], null).filter((x) => x.source !== 'key').map((x) => x.dir));
+  for (const dir of Array.isArray(req?.skills) ? req.skills : []) {
+    if (!validSkills.has(dir)) continue;
+    try {
+      crew.skills.importDir(dir);
+      res.skills++;
+    } catch (e) {
+      res.errors.push(e instanceof Error ? e.message : String(e));
+    }
+  }
+  switched(settings);
+  send({ kind: 'notice', message: `Ported ${res.added} project${res.added === 1 ? '' : 's'}${res.skills ? ` and ${res.skills} skill${res.skills === 1 ? '' : 's'}` : ''} into KEY.` });
+  return res;
+});
 
 ipcMain.handle('key:respondPermission', (_e, requestId: string, decision: PermissionDecision) => answer(requestId, decision));
 

@@ -43,6 +43,7 @@
           <button class="icon-btn" id="btn-view" title="Reset view (R)">VIEW</button>
           <button class="icon-btn" id="btn-sound" title="Sound effects">SFX</button>
           <a class="icon-btn update" id="btn-update" hidden target="_blank" rel="noopener">UPDATE</a>
+<button class="icon-btn" id="btn-skills" title="Skills the crew can use">SKILLS</button>
           <button class="icon-btn" id="btn-phone" title="Control KEY from your phone">PHONE</button>
           <button class="icon-btn" id="btn-voice" title="Speak results aloud">VOICE</button>
           <button class="icon-btn" id="btn-settings" title="Settings (⌘/Ctrl+,)">CONFIG</button>
@@ -59,11 +60,15 @@
       <div class="view-hint" id="hint-system">RIGHT-CLICK THE MOTHERSHIP TO BOARD THE BRIDGE · CLICK A PLANET, SHIP OR ASTEROID TO INSPECT</div>
 
       <div id="galaxy-ui">
-        <div class="gx-head"><span id="galaxy-count">EMPTY GALAXY</span><button class="engage" id="btn-add-system">+ NEW STAR SYSTEM</button></div>
+        <div class="gx-head"><span id="galaxy-count">EMPTY GALAXY</span><button class="btn small" id="btn-port" title="Bring over projects from Claude Code, Codex, Cursor, VS Code…">⇪ PORT PROJECTS</button><button class="engage" id="btn-add-system">+ NEW STAR SYSTEM</button></div>
         <div class="gx-hint">Each star system is a project with its own crew. Click one to fly in.</div>
         <div id="galaxy-empty" class="gx-empty">
           <div class="gx-empty-title">THE GALAXY IS EMPTY</div>
           <p>Every project you add becomes a star system — and the galaxy grows with each one.</p>
+          <div id="galaxy-port" class="gx-port" hidden>
+            <p id="galaxy-port-text"></p>
+            <button class="engage" id="btn-port-2">⇪ PORT THEM INTO KEY</button>
+          </div>
           <button class="engage" id="btn-add-system-2">+ CREATE YOUR FIRST STAR SYSTEM</button>
         </div>
       </div>

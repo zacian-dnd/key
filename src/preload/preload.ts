@@ -32,6 +32,16 @@ const api: KeyApi = {
   loadReplay: (id: string) => ipcRenderer.invoke('key:loadReplay', id),
   syncInstructionsNow: (prefer?: string) => ipcRenderer.invoke('key:syncInstructionsNow', prefer),
   memberStats: (provider: string, model: string) => ipcRenderer.invoke('key:memberStats', provider, model),
+  listSkills: () => ipcRenderer.invoke('key:listSkills'),
+  readSkill: (name) => ipcRenderer.invoke('key:readSkill', name),
+  saveSkill: (p) => ipcRenderer.invoke('key:saveSkill', p),
+  deleteSkill: (name) => ipcRenderer.invoke('key:deleteSkill', name),
+  setSkillEnabled: (name, enabled) => ipcRenderer.invoke('key:setSkillEnabled', name, enabled),
+  importSkills: (kind) => ipcRenderer.invoke('key:importSkills', kind),
+  copySkillToLibrary: (dir) => ipcRenderer.invoke('key:copySkillToLibrary', dir),
+  showSkill: (dir) => ipcRenderer.invoke('key:showSkill', dir),
+  scanForeignProjects: () => ipcRenderer.invoke('key:scanForeignProjects'),
+  portProjects: (req) => ipcRenderer.invoke('key:portProjects', req),
   onEvent: (cb: (e: HudEvent) => void) => {
     const listener = (_e: IpcRendererEvent, ev: HudEvent) => cb(ev);
     ipcRenderer.on('key:event', listener);

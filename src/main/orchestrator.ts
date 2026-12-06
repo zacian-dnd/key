@@ -22,6 +22,8 @@ import { StatsStore, type Outcome } from './stats';
 import { fixPrompt, parseVerdict, pickReviewer, reviewPrompt } from './review';
 import { localComplete } from './compress';
 import { syncInstructions } from './instructions';
+import { SkillLibrary, skillsIndex } from './skills';
+import { PriorWork } from './port';
 import { CATEGORY_LABEL, classifyTask, route, type Category } from '../shared/router';
 import type { MissionPrefs, ReviewInfo } from '../shared/missions';
 
@@ -79,6 +81,10 @@ export class Orchestrator {
   private settings: AppSettings | null = null;
   readonly missions: MissionControl;
   readonly stats: StatsStore;
+  /** KEY's skill library (shared with every model on the crew). */
+  readonly skills: SkillLibrary;
+  /** Earlier requests from other tools, per project (ported projects). */
+  readonly prior: PriorWork;
   private opts: OrchestratorOptions;
   /** Latest instruction-file hash per project (settings snapshots can be older). */
   private instrHash = new Map<string, string>();
@@ -92,6 +98,27 @@ export class Orchestrator {
     this.usage.onChange = () => this.emitCrew();
     this.missions = new MissionControl(path.join(opts.dataDir, 'worktrees'), (projectId, mission) => send({ kind: 'mission', projectId, mission }));
     this.stats = new StatsStore(path.join(opts.dataDir, 'track-record.json'));
+    this.skills = new SkillLibrary(path.join(opts.dataDir, 'skills'), path.join(opts.dataDir, 'skill-plugin'));
+    this.prior = new PriorWork(path.join(opts.dataDir, 'prior-work'));
+  }
+
+  /**
+   * Skills for one run. The Claude engine reads Claude Code's skill folders by
+   * itself and gets the library as a plugin; everything else it (or Codex)
+   * wouldn't find goes into its instructions as an index.
+   */
+  private skillsFor(engine: 'claude' | 'codex', s: AppSettings): { index: string; plugins: string[] } {
+    try {
+      const off = s.skillsOff ?? [];
+      const all = this.skills.all(off, s.cwd);
+      if (engine === 'codex') return { index: skillsIndex('codex', all), plugins: [] };
+      const native = new Set(all.filter((x) => x.source === 'claude').map((x) => x.name));
+      const plugin = this.skills.buildPlugin(off, native);
+      return { index: skillsIndex('claude', all), plugins: plugin ? [plugin] : [] };
+    } catch (e) {
+      this.send({ kind: 'notice', message: `Skills couldn't be loaded: ${e instanceof Error ? e.message : e}` });
+      return { index: '', plugins: [] };
+    }
   }
 
   // ---------------------------------------------------------------- learning
@@ -286,7 +313,8 @@ export class Orchestrator {
   ): Promise<RunOutcome> {
     const s = { ...memberSettings(ctx.settings, member), ...extra.override };
     const engine = engineFor(member.provider);
-    const system = [sharedInstructions(s.cwd, engine), extra.system].filter(Boolean).join('\n\n');
+    const sk = this.skillsFor(engine, s);
+    const system = [sharedInstructions(s.cwd, engine), this.prior.brief(ctx.projectId), sk.index, extra.system].filter(Boolean).join('\n\n');
     const reg = extra.crew ? this.crewServer.register(extra.crew) : null;
     this.working.add(member.id);
     this.emitCrew(ctx.settings);
@@ -298,6 +326,7 @@ export class Orchestrator {
           appendSystem: system || undefined,
           ...(reg ? { mcpServers: { [CREW_SERVER]: { type: 'http', url: reg.url, headers: reg.headers, alwaysLoad: true } }, allowTools: CREW_TOOLS } : {}),
           onRateLimit: (info) => this.usage.onRateLimit(member.provider, info),
+          ...(sk.plugins.length ? { plugins: sk.plugins } : {}),
           ...(extra.readOnly ? { disallowTools: ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ExitPlanMode'] } : {}),
         });
       } else {

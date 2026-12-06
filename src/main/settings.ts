@@ -65,6 +65,7 @@ const DEFAULTS: Plain = {
   failover: true,
   mission: { ...DEFAULT_MISSION_PREFS },
   projects: [],
+  skillsOff: [],
   activeProjectId: '',
   remoteEnabled: false,
   remotePort: 7420,
@@ -114,6 +115,7 @@ export function loadSettings(): AppSettings {
     failover: st.failover ?? DEFAULTS.failover,
     mission: missionPrefsOf(st.mission),
     projects: [],
+    skillsOff: Array.isArray(st.skillsOff) ? st.skillsOff.filter((x): x is string => typeof x === 'string') : [],
     activeProjectId: '',
     remoteEnabled: st.remoteEnabled ?? false,
     remotePort: Number(st.remotePort) > 1023 && Number(st.remotePort) < 65536 ? Number(st.remotePort) : 7420,
@@ -222,6 +224,41 @@ export function addProject(cwd: string): AppSettings {
   s.projects.push(p);
   applyProject(s, p);
   return saveSettings({});
+}
+
+/**
+ * Add several folders at once (porting projects from other tools). They keep
+ * the current crew as their template; the active project only changes when
+ * there wasn't one. Returns the ids of the folders, new or existing.
+ */
+export function addProjects(items: { cwd: string; lastUsed?: number }[]): { settings: AppSettings; ids: Map<string, string>; added: number } {
+  const s = loadSettings();
+  const ids = new Map<string, string>();
+  let added = 0;
+  for (const it of items) {
+    const existing = s.projects.find((p) => p.cwd === it.cwd);
+    if (existing) {
+      ids.set(it.cwd, existing.id);
+      continue;
+    }
+    const p: ProjectInfo = {
+      id: newProjectId(),
+      name: projectName(it.cwd),
+      cwd: it.cwd,
+      crew: s.crew.map((m) => ({ ...m })),
+      advisorId: s.advisorId,
+      crewMode: s.crewMode,
+      failover: s.failover,
+      mission: { ...s.mission, instructionsHash: '' },
+      lastUsed: it.lastUsed || Date.now(),
+    };
+    s.projects.push(p);
+    ids.set(it.cwd, p.id);
+    added++;
+  }
+  const keep = s.projects.find((p) => p.id === s.activeProjectId);
+  if (!keep && s.projects[0]) applyProject(s, [...s.projects].sort((a, b) => b.lastUsed - a.lastUsed)[0]);
+  return { settings: saveSettings({}), ids, added };
 }
 
 export function removeProject(id: string): AppSettings {

@@ -41,6 +41,27 @@ Board the bridge to find **SHIP SYSTEMS** on the left. Each star system has its 
 
 Every model gets the same project context: KEY keeps one **shared mission log** (every request, reply, action and handoff from every model) and briefs any model that joins from it; the advisor can read the whole log on demand. Instruction files are shared across engines too — Codex reads `CLAUDE.md`, and Claude's engine reads `AGENTS.md` (plus `GEMINI.md`, `.cursorrules` and Copilot instructions).
 
+## Bring your projects over
+
+Already using Claude Code, Codex, Cursor, VS Code, Windsurf, Gemini CLI or OpenCode? **⇪ PORT PROJECTS** (in the galaxy view, and offered automatically when the galaxy is empty) finds every folder you've worked on with them and turns the ones you pick into star systems, each with your current crew. Nothing in the folders changes.
+
+![Porting projects from other AI tools](docs/port.png)
+
+- Each project shows which tools you used it with, how many conversations it has, and when you last worked on it. **RECENT ONLY** picks the last 90 days.
+- **Bring along what you asked for there** reads your recent requests from Claude Code and Codex conversations in that folder, so the crew knows what was already done (it sees them as *earlier work in this project*). They stay on your computer.
+- The skills from those tools can be copied into KEY's library at the same time.
+
+## Skills
+
+**SKILLS** (top bar) is the crew's skill library. A skill is a folder with a `SKILL.md` — a name, a description of when to use it, and instructions (plus any scripts or reference files next to it) — the same format Claude Code and Codex use.
+
+![The skill library](docs/skills.png)
+
+- **+ NEW SKILL** writes one for you from a name, a description and the instructions. **EDIT** opens the whole `SKILL.md`.
+- **IMPORT FOLDER** takes a skill folder or a folder full of them; **IMPORT .ZIP / .SKILL** takes an archive.
+- Skills you already have in `~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills` or the project's `.claude/skills` / `.codex/skills` / `.agents/skills` are found too and shared — **⇪ LIBRARY** copies one into KEY so you can edit it.
+- Every model on the crew gets every skill: Claude-engine models (Claude, DeepSeek, local) load the library natively, as a plugin; Codex models (OpenAI, ChatGPT) are given a list of the skills and read the `SKILL.md` a task needs. Untick a skill to keep it from the crew.
+
 ## Install
 
 ### Download a build
@@ -189,6 +210,10 @@ src/
     instructions.ts  CLAUDE.md / AGENTS.md / GEMINI.md sync
     compress.ts  local-model summaries of the mission log
     replay.ts    mission recordings for the replay timeline
+    skills.ts    skill library (SKILL.md), import, the "key" plugin for the
+                 Claude engine, skill index for engines that lack a skill
+    port.ts      finds projects + past requests in Claude Code, Codex,
+                 Cursor, VS Code, Windsurf, Gemini CLI, OpenCode
     usage.ts     plan % left (Claude, ChatGPT), DeepSeek balance, OUT marks
     remote.ts    Phone Link: serves the phone remote, relays live events,
                  pairing-key auth with lockout, optional ntfy alerts

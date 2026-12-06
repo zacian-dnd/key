@@ -1,11 +1,19 @@
 import type { HudEvent, KeyApi, PublicSettings } from '../shared/events';
 import { DEFAULT_MISSION_PREFS } from '../shared/missions';
+import type { SkillInfo } from '../shared/skills';
 
 declare global {
   interface Window {
     keyApi?: KeyApi;
   }
 }
+
+const DEMO_SKILLS: SkillInfo[] = [
+  { name: 'blender-scripts', description: 'Write and run Blender Python (bpy) scripts: scene setup, batch renders, procedural geometry.', source: 'key', project: false, dir: '~/KEY/skills/blender-scripts', enabled: true, editable: true },
+  { name: 'release-notes', description: 'Draft release notes from the git log since the last tag, grouped by feature/fix.', source: 'key', project: false, dir: '~/KEY/skills/release-notes', enabled: true, editable: true },
+  { name: 'pdf', description: 'Read, fill and create PDF files.', source: 'claude', project: false, dir: '~/.claude/skills/pdf', enabled: true, editable: false },
+  { name: 'db-migrations', description: 'How this project writes and checks database migrations.', source: 'codex', project: true, dir: './.codex/skills/db-migrations', enabled: true, editable: false },
+];
 
 /** The Electron bridge, or a browser-only stand-in (demo mode) when opened outside Electron. */
 export function getApi(): KeyApi {
@@ -30,6 +38,7 @@ export function getApi(): KeyApi {
     crewMode: 'advisor',
     failover: true,
     mission: { ...DEFAULT_MISSION_PREFS },
+    skillsOff: [],
     projects: [
       { id: 'p_aurora', name: 'aurora', cwd: '/Users/you/projects/aurora', crew: [], advisorId: null, crewMode: 'advisor', failover: true, mission: { ...DEFAULT_MISSION_PREFS }, lastUsed: 0 },
       { id: 'p_orbit', name: 'blender-orbit', cwd: '/Users/you/projects/blender-orbit', crew: [], advisorId: null, crewMode: 'advisor', failover: true, mission: { ...DEFAULT_MISSION_PREFS }, lastUsed: 0 },
@@ -94,6 +103,27 @@ export function getApi(): KeyApi {
     syncInstructionsNow: async () => ({ action: 'none', message: 'Needs the desktop app.' }),
     memberStats: async () => ({}),
     removeProject: async () => settings,
+    listSkills: async () => DEMO_SKILLS.map((x) => ({ ...x, enabled: !settings.skillsOff.includes(x.name) })),
+    readSkill: async () => null,
+    saveSkill: async () => ({ ok: false, error: 'Saving skills needs the desktop app.' }),
+    deleteSkill: async () => {},
+    setSkillEnabled: async (name, enabled) => {
+      settings = { ...settings, skillsOff: enabled ? settings.skillsOff.filter((n) => n !== name) : [...settings.skillsOff, name] };
+      return settings;
+    },
+    importSkills: async () => ({ imported: [], errors: ['Importing skills needs the desktop app.'] }),
+    copySkillToLibrary: async () => ({ ok: false, error: 'Needs the desktop app.' }),
+    showSkill: async () => {},
+    scanForeignProjects: async () => ({
+      projects: [
+        { path: '/Users/you/code/starlight-api', name: 'starlight-api', tools: [{ tool: 'claude-code', sessions: 14, lastUsed: Date.now() - 864e5 }, { tool: 'cursor', sessions: 0, lastUsed: Date.now() - 3 * 864e5 }], lastUsed: Date.now() - 864e5, sessions: 14, inKey: false },
+        { path: '/Users/you/code/comet-cli', name: 'comet-cli', tools: [{ tool: 'codex', sessions: 6, lastUsed: Date.now() - 5 * 864e5 }], lastUsed: Date.now() - 5 * 864e5, sessions: 6, inKey: false },
+        { path: '/Users/you/code/landing', name: 'landing', tools: [{ tool: 'vscode', sessions: 0, lastUsed: Date.now() - 40 * 864e5 }], lastUsed: Date.now() - 40 * 864e5, sessions: 0, inKey: false },
+        { path: '/Users/you/projects/aurora', name: 'aurora', tools: [{ tool: 'claude-code', sessions: 3, lastUsed: Date.now() - 2 * 864e5 }], lastUsed: Date.now() - 2 * 864e5, sessions: 3, inKey: true },
+      ],
+      skills: DEMO_SKILLS.filter((x) => x.source !== 'key'),
+    }),
+    portProjects: async () => ({ added: 0, skipped: 0, skills: 0, history: 0, errors: ['Porting projects needs the desktop app.'] }),
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);

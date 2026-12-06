@@ -28,6 +28,8 @@ export interface RunOptions {
   onRateLimit?: (info: SDKRateLimitInfo) => void;
   /** Tools this run may not use (e.g. a read-only reviewer). */
   disallowTools?: string[];
+  /** Local plugin folders to load (KEY's skill library is one). */
+  plugins?: string[];
 }
 
 export interface RunOutcome {
@@ -166,6 +168,7 @@ export class AgentRunner {
           ...(disallowed.length ? { disallowedTools: disallowed } : {}),
           ...(opts.mcpServers ? { mcpServers: opts.mcpServers } : {}),
           settingSources: ['user', 'project', 'local'],
+          ...(opts.plugins?.length ? { plugins: opts.plugins.map((p) => ({ type: 'local' as const, path: p })) } : {}),
           abortController: this.abort,
           env: { ...buildEnv(settings), MCP_TOOL_TIMEOUT: String(2 * 60 * 60 * 1000) },
           pathToClaudeCodeExecutable: resolveClaudeBinary(),

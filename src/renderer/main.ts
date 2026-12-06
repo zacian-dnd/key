@@ -30,6 +30,8 @@ import { PROVIDER_COLORS } from './scene/procedural';
 import { loadModels } from './scene/models';
 import { renderStation, type StationCtx } from './hud/station';
 import { openPhoneLink } from './hud/phone';
+import { openSkills } from './hud/skills';
+import { openPort, toolList } from './hud/port';
 import type { SeatRef } from './scene/bridge';
 import { ReplayBar, renderMissionPanel, renderShipSystems, renderTrackRecord } from './hud/missions';
 import type { MissionInfo } from '../shared/missions';
@@ -383,6 +385,44 @@ async function addStarSystem(): Promise<void> {
   if (ap) await uni.enterSystem(ap.id);
 }
 
+// ---- port projects from Claude Code, Codex, Cursor, VS Code…
+function portProjects(): void {
+  if (running) {
+    addFeed(feedEl('err', 'Finish or stop the current mission before porting projects.'));
+    return;
+  }
+  openPort(api, (next) => {
+    if (!next) return;
+    const had = settings?.activeProjectId;
+    settings = next;
+    applySettings();
+    $('galaxy-port').hidden = true;
+    if (had !== next.activeProjectId) {
+      void loadMission();
+      resetMap();
+    }
+    addFeed(feedEl('think', `PORT COMPLETE · ${next.projects.length} STAR SYSTEM${next.projects.length === 1 ? '' : 'S'} IN THE GALAXY`));
+    sfx.engage();
+    void uni.toGalaxy(next.activeProjectId || null);
+  });
+}
+
+/** Empty galaxy on first run: offer the projects other tools already know about. */
+async function offerPort(): Promise<void> {
+  try {
+    const scan = await api.scanForeignProjects();
+    const n = scan.projects.filter((p) => !p.inKey).length;
+    if (!n || (settings?.projects.length ?? 0) > 0) return;
+    $('galaxy-port-text').innerHTML = `Found <strong>${n} project${n === 1 ? '' : 's'}</strong> you worked on with ${esc(toolList(scan))}.`;
+    $('galaxy-port').hidden = false;
+  } catch {
+    /* scanning is a nicety */
+  }
+}
+
+$('btn-port').addEventListener('click', portProjects);
+$('btn-port-2').addEventListener('click', portProjects);
+$('btn-skills').addEventListener('click', () => openSkills(api, (m) => addFeed(feedEl('think', esc(m.toUpperCase())))));
 $('btn-add-system').addEventListener('click', () => void addStarSystem());
 $('btn-add-system-2').addEventListener('click', () => void addStarSystem());
 document.querySelectorAll<HTMLButtonElement>('#nav [data-view]').forEach((b) =>
@@ -1038,7 +1078,10 @@ async function boot(): Promise<void> {
     void uni.board();
   } else uni.show(hasSystems || params.has('demo') ? 'system' : 'galaxy');
   if (params.has('demo')) startDemo();
-  else if (!hasSystems) addFeed(feedEl('think', 'THE GALAXY IS EMPTY · ADD A STAR SYSTEM TO BEGIN'));
+  else if (!hasSystems) {
+    addFeed(feedEl('think', 'THE GALAXY IS EMPTY · ADD A STAR SYSTEM TO BEGIN'));
+    void offerPort();
+  }
   else if (needsKey()) showSettings(true);
   else promptEl.focus();
 }
