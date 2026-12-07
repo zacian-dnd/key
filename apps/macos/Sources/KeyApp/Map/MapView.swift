@@ -98,9 +98,9 @@ struct MapView: View {
     @ViewBuilder private var legend: some View {
         if model.mapMode == .system {
             HStack(spacing: 14) {
-                LegendDot(color: SceneStyle.color(.seen), title: "Found")
-                LegendDot(color: SceneStyle.color(.read), title: "Read")
-                LegendDot(color: SceneStyle.color(.written), title: "Edited")
+                LegendDot(color: SceneStyle.color(FileNode.State.seen), title: "Found")
+                LegendDot(color: SceneStyle.color(FileNode.State.read), title: "Read")
+                LegendDot(color: SceneStyle.color(FileNode.State.written), title: "Edited")
             }
             .font(.caption)
             .padding(.horizontal, 12)
