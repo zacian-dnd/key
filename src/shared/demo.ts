@@ -1,5 +1,5 @@
-import { classifyTool, ROOT_AGENT, type HudEvent, type PermissionDecision, type TodoItem } from '../shared/events';
-import type { CrewMember, CrewStatus, MemberUsage } from '../shared/crew';
+import { classifyTool, ROOT_AGENT, type HudEvent, type PermissionDecision, type TodoItem } from './events';
+import type { CrewMember, CrewStatus, MemberUsage } from './crew';
 
 // The demo crew: an advisor and three workers with different strengths and price points.
 const DEMO_CREW: { m: CrewMember; name: string; usage: MemberUsage }[] = [

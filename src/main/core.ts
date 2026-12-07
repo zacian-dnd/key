@@ -19,6 +19,7 @@ import { sanitizeCrew } from '../shared/crew';
 import { findSkillDirs } from './skills';
 import { pastRequests, scanForeignProjects } from './port';
 import type { PortRequest, PortResult } from '../shared/skills';
+import { DemoRunner } from '../shared/demo';
 
 export interface PickRequest {
   title: string;
@@ -87,7 +88,7 @@ export function createCore(hooks: CoreHooks) {
 
   /** One way in for every task, from the desktop or the phone. */
   function startTask(prompt: string, source: 'desktop' | 'phone'): void {
-    if (crew.running) {
+    if (crew.running || demo) {
       send({ kind: 'error', message: 'A task is already running. Stop it first or wait for it to finish.' });
       return;
     }
@@ -105,7 +106,17 @@ export function createCore(hooks: CoreHooks) {
     });
   }
 
+  // A scripted mission that drives the UI without any provider set up. It
+  // talks to the desktop only: nothing is recorded or sent to phones.
+  let demo: DemoRunner | null = null;
+  const DEMO_TASK = 'Add a dark mode toggle to the settings page and make sure the tests pass.';
+
   function answer(requestId: string, d: PermissionDecision): void {
+    if (demo) {
+      demo.respond(requestId, d);
+      hooks.toUi({ kind: 'permission_cancelled', requestId });
+      return;
+    }
     crew.respondPermission(requestId, d);
     // close the prompt on every other screen (desktop or phone)
     send({ kind: 'permission_cancelled', requestId });
@@ -245,7 +256,17 @@ export function createCore(hooks: CoreHooks) {
       if (typeof prompt !== 'string' || !prompt.trim()) return;
       startTask(prompt.trim(), 'desktop');
     },
-    stop: () => crew.stop(),
+    stop: () => (demo ? demo.stop() : crew.stop()),
+    startDemo: () => {
+      if (crew.running || demo) return false;
+      const d = new DemoRunner((e) => hooks.toUi(e));
+      demo = d;
+      hooks.toUi({ kind: 'operator', text: DEMO_TASK, source: 'desktop' });
+      void d.run(DEMO_TASK).finally(() => {
+        if (demo === d) demo = null;
+      });
+      return true;
+    },
     newSession: () => crew.newSession(),
     respondPermission: (requestId: string, decision: PermissionDecision) => answer(String(requestId), decision),
 

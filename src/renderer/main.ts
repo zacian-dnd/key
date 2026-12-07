@@ -20,7 +20,7 @@ import {
 } from '../shared/events';
 import { memberName, usageText, type CrewMode, type CrewStatus } from '../shared/crew';
 import { getApi } from './api';
-import { DemoRunner } from './demo';
+import { DemoRunner } from '../shared/demo';
 import { esc, fmtDuration, fmtTokens, inputSummary, md, plain } from './hud/format';
 import { modalOpen, openSettings, PermissionPrompter } from './hud/modals';
 import { Sfx } from './hud/sfx';
