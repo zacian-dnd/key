@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { host } from './host';
 import {
   query,
   type McpServerConfig,
@@ -196,7 +196,7 @@ export class AgentRunner {
               });
             }),
           stderr: (d) => {
-            if (!app.isPackaged) process.stderr.write(d);
+            if (host().verbose) process.stderr.write(d);
           },
         },
       });

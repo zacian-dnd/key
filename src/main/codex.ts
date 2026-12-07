@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { host } from './host';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -38,7 +38,7 @@ export function resolveCodexBinary(): { bin: string; pathDir: string } | null {
     const codexPkg = require.resolve('@openai/codex/package.json');
     const platPkg = createRequire(codexPkg).resolve(`@openai/codex-${process.platform}-${process.arch}/package.json`);
     let root = path.join(path.dirname(platPkg), 'vendor', triple);
-    if (app.isPackaged) root = root.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
+    if (host().asar) root = root.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
     const bin = path.join(root, 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex');
     return fs.existsSync(bin) ? { bin, pathDir: path.join(root, 'codex-path') } : null;
   } catch {
@@ -372,6 +372,6 @@ export function readChatgptRateLimits(timeoutMs = 15000): Promise<{ result?: unk
         }
       }
     });
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'key_hud', title: 'KEY', version: app.getVersion() }, capabilities: null } });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'key_hud', title: 'KEY', version: host().version }, capabilities: null } });
   });
 }

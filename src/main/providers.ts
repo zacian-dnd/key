@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { host } from './host';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,7 +9,7 @@ import { buildEngineEnv, describeLogin, normalizeBaseUrl } from './env';
 export { normalizeBaseUrl, unsupportedTools } from './env';
 
 export function buildEnv(s: AppSettings): Record<string, string | undefined> {
-  return buildEngineEnv(s, process.env, `key-hud/${app.getVersion()}`);
+  return buildEngineEnv(s, process.env, `key-hud/${host().version}`);
 }
 
 const require = createRequire(import.meta.url);
@@ -21,7 +21,7 @@ const require = createRequire(import.meta.url);
  * ourselves and point the SDK at the real file.
  */
 export function resolveClaudeBinary(): string | undefined {
-  if (!app.isPackaged) return undefined;
+  if (!host().asar) return undefined;
   const ext = process.platform === 'win32' ? '.exe' : '';
   const candidates =
     process.platform === 'linux' ? [`linux-${process.arch}`, `linux-${process.arch}-musl`] : [`${process.platform}-${process.arch}`];
