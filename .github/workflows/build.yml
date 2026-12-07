@@ -84,6 +84,33 @@ jobs:
             release/*.AppImage
           if-no-files-found: error
 
+  # The native macOS app (apps/macos): build, test against the real engine, package.
+  macos-native:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:main
+      - run: swift --version
+      - name: Build
+        working-directory: apps/macos
+        run: swift build
+      - name: Test (includes a demo mission on the real engine)
+        working-directory: apps/macos
+        run: swift test
+      - name: Package KEY.app
+        run: apps/macos/scripts/bundle.sh --zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KEY-native-mac
+          path: apps/macos/dist/*.zip
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     needs: build

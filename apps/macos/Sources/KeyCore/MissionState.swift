@@ -37,7 +37,9 @@ public struct ToolRow: Sendable, Hashable {
     public var output: String
 
     /// Tool names as people say them: "Read", "WebFetch" → "Web Fetch", "mcp__github__x" → "github x".
-    public var displayName: String {
+    public var displayName: String { Self.displayName(name) }
+
+    public static func displayName(_ name: String) -> String {
         if name.hasPrefix("mcp__") { return name.dropFirst(5).replacingOccurrences(of: "__", with: " ").replacingOccurrences(of: "_", with: " ") }
         var out = ""
         for (i, ch) in name.enumerated() {

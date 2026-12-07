@@ -25,7 +25,6 @@ targets.append(
         name: "KeyApp",
         dependencies: ["KeyCore"],
         path: "Sources/KeyApp",
-        resources: [.process("Resources")],
         swiftSettings: [.swiftLanguageMode(.v5)]
     )
 )

@@ -6,6 +6,8 @@ KEY is a desktop app for **macOS and Windows** that puts several AI models to wo
 
 ![KEY mid-mission](docs/screenshot.png)
 
+> **New: a native Mac app (preview).** [`apps/macos`](apps/macos) is a SwiftUI and SceneKit version of KEY built to Apple's Human Interface Guidelines, running the same engine. See [its README](apps/macos/README.md) to build it.
+
 Type a task, hit **ENGAGE**, and watch it play out in space:
 
 - **The galaxy** — every project is a **star system** in a spiral galaxy. It starts empty and grows with each project you add (**+ NEW STAR SYSTEM**). Click a system to warp into it. Each project keeps its own crew and its own shared mission log.

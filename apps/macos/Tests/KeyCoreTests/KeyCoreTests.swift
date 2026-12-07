@@ -255,3 +255,26 @@ final class SidecarIntegrationTests: XCTestCase {
         try? FileManager.default.removeItem(at: data)
     }
 }
+
+final class AppContractTests: XCTestCase {
+    func testReviewerIsAlwaysSent() throws {
+        var m = MissionPrefs.defaults
+        m.reviewerId = nil
+        XCTAssertEqual(try JSONValue(encoding: m)["reviewerId"]?.isNull, true)
+        m.reviewerId = "abc"
+        XCTAssertEqual(try JSONValue(encoding: m)["reviewerId"]?.string, "abc")
+        XCTAssertEqual(try JSONValue(encoding: m).decode(MissionPrefs.self), m)
+    }
+
+    func testNullResultsDecodeAsNil() throws {
+        // addProject, loadReplay, readSkill and importSkills answer null when cancelled or missing.
+        XCTAssertNil(try JSONValue.null.decode(MissionInfo?.self))
+        XCTAssertNil(try JSONValue.null.decode(String?.self))
+        XCTAssertEqual(try JSONValue.string("x").decode(String?.self), "x")
+    }
+
+    func testToolDisplayNames() {
+        XCTAssertEqual(ToolRow.displayName("WebFetch"), "Web Fetch")
+        XCTAssertEqual(ToolRow.displayName("mcp__github__create_issue"), "github create issue")
+    }
+}

@@ -204,6 +204,23 @@ public struct MissionPrefs: Codable, Sendable, Hashable {
     public var instructionsHash: String
     public var compressLocal: Bool
 
+    private enum CodingKeys: String, CodingKey {
+        case checkpoints, autoApply, review, reviewerId, syncInstructions, instructionsHash, compressLocal
+    }
+
+    /// Always writes `reviewerId`, as null for “automatic”: the engine merges a
+    /// patch over the saved prefs, so a missing key would keep the old reviewer.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(checkpoints, forKey: .checkpoints)
+        try c.encode(autoApply, forKey: .autoApply)
+        try c.encode(review, forKey: .review)
+        try c.encode(reviewerId, forKey: .reviewerId)
+        try c.encode(syncInstructions, forKey: .syncInstructions)
+        try c.encode(instructionsHash, forKey: .instructionsHash)
+        try c.encode(compressLocal, forKey: .compressLocal)
+    }
+
     public static let defaults = MissionPrefs(checkpoints: true, autoApply: true, review: false, reviewerId: nil, syncInstructions: false, instructionsHash: "", compressLocal: true)
 
     public init(checkpoints: Bool, autoApply: Bool, review: Bool, reviewerId: String?, syncInstructions: Bool, instructionsHash: String, compressLocal: Bool) {
@@ -433,6 +450,10 @@ public struct ForeignProject: Codable, Sendable, Hashable, Identifiable {
 public struct PortScan: Codable, Sendable {
     public var projects: [ForeignProject]
     public var skills: [SkillInfo]
+    public init(projects: [ForeignProject] = [], skills: [SkillInfo] = []) {
+        self.projects = projects
+        self.skills = skills
+    }
 }
 
 public struct PortRequest: Codable, Sendable {
