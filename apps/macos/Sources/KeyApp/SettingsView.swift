@@ -251,7 +251,7 @@ private struct AccountSettings: View {
                     }
                 }
                 KeyField(title: "Anthropic API Key", saved: settings.hasApiKey, note: settings.envApiKey ? "Using ANTHROPIC_API_KEY from your environment." : nil,
-                         text: $anthropicKey) { Task { await model.save(SettingsPatch(apiKey: $0)) } }
+                         text: $anthropicKey) { v in Task { await model.save(SettingsPatch(apiKey: v)) } }
                 Picker("Default Claude Model", selection: Binding(get: { settings.model }, set: { m in Task { await model.save(SettingsPatch(model: m)) } })) {
                     ForEach(Catalog.claudeModels) { Text($0.label).tag($0.id) }
                     if !Catalog.claudeModels.contains(where: { $0.id == settings.model }) {
@@ -268,17 +268,17 @@ private struct AccountSettings: View {
                         Button("Sign In…") { Task { chatgptLogin = await model.call("chatgptLogin", as: LoginStatus.self) } }
                     }
                 }
-                KeyField(title: "OpenAI API Key", saved: settings.hasOpenaiKey, text: $openaiKey) {
-                    Task { await model.save(SettingsPatch(openaiKey: $0)) }
+                KeyField(title: "OpenAI API Key", saved: settings.hasOpenaiKey, text: $openaiKey) { v in
+                    Task { await model.save(SettingsPatch(openaiKey: v)) }
                 }
-                CommitField(title: "Default OpenAI Model", value: settings.openaiModel, prompt: "Codex default") {
-                    Task { await model.save(SettingsPatch(openaiModel: $0)) }
+                CommitField(title: "Default OpenAI Model", value: settings.openaiModel, prompt: "Codex default") { v in
+                    Task { await model.save(SettingsPatch(openaiModel: v)) }
                 }
             }
 
             Section("DeepSeek") {
-                KeyField(title: "DeepSeek API Key", saved: settings.hasDeepseekKey, text: $deepseekKey) {
-                    Task { await model.save(SettingsPatch(deepseekKey: $0)) }
+                KeyField(title: "DeepSeek API Key", saved: settings.hasDeepseekKey, text: $deepseekKey) { v in
+                    Task { await model.save(SettingsPatch(deepseekKey: v)) }
                 }
                 Picker("Model", selection: Binding(get: { settings.deepseekModel }, set: { m in Task { await model.save(SettingsPatch(deepseekModel: m)) } })) {
                     ForEach(Catalog.deepseekModels, id: \.self) { Text($0).tag($0) }
@@ -290,8 +290,8 @@ private struct AccountSettings: View {
 
             Section {
                 HStack {
-                    CommitField(title: "Server", value: settings.localBaseUrl, prompt: "http://localhost:11434") {
-                        Task { await model.save(SettingsPatch(localBaseUrl: $0)) }
+                    CommitField(title: "Server", value: settings.localBaseUrl, prompt: "http://localhost:11434") { v in
+                        Task { await model.save(SettingsPatch(localBaseUrl: v)) }
                     }
                     Menu("Presets") {
                         ForEach(Catalog.localPresets) { p in
@@ -300,8 +300,8 @@ private struct AccountSettings: View {
                     }
                     .fixedSize()
                 }
-                KeyField(title: "Access Token", saved: settings.hasLocalToken, text: $localToken) {
-                    Task { await model.save(SettingsPatch(localToken: $0)) }
+                KeyField(title: "Access Token", saved: settings.hasLocalToken, text: $localToken) { v in
+                    Task { await model.save(SettingsPatch(localToken: v)) }
                 }
                 HStack {
                     if let models = localModels?.models, !models.isEmpty {
@@ -310,8 +310,8 @@ private struct AccountSettings: View {
                             if !models.contains(settings.localModel) { Text(settings.localModel).tag(settings.localModel) }
                         }
                     } else {
-                        CommitField(title: "Model", value: settings.localModel, prompt: "qwen3-coder") {
-                            Task { await model.save(SettingsPatch(localModel: $0)) }
+                        CommitField(title: "Model", value: settings.localModel, prompt: "qwen3-coder") { v in
+                            Task { await model.save(SettingsPatch(localModel: v)) }
                         }
                     }
                     Button(checking ? "Looking…" : "Find Models") {

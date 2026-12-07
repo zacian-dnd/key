@@ -49,7 +49,7 @@ struct MapView: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .padding(8)
-            .background(.regularMaterial, in: Circle())
+            .background { Circle().fill(.regularMaterial) }
             .padding(12)
             .help("Reset the camera")
         }
@@ -105,7 +105,7 @@ struct MapView: View {
             .font(.caption)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(.regularMaterial, in: Capsule())
+            .background { Capsule().fill(.regularMaterial) }
             .padding(12)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("File colours: grey found, blue read, orange edited")
