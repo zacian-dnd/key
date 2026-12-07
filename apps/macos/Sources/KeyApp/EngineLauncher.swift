@@ -54,15 +54,19 @@ enum EngineLauncher {
             return Located(node: try findNode(), script: script, remoteAssets: nil)
         }
 
-        // 3. The repository this binary was built in (walk up from the executable)
-        var dir = Bundle.main.executableURL?.deletingLastPathComponent()
-        for _ in 0..<10 {
-            guard let d = dir else { break }
-            let script = d.appendingPathComponent("dist/engine/sidecar.mjs")
-            if fm.fileExists(atPath: script.path) {
-                return Located(node: try findNode(), script: script, remoteAssets: nil)
+        // 3. The repository this was built from: up from the executable (`swift run`),
+        //    then up from this source file (Xcode builds into DerivedData).
+        let starts = [Bundle.main.executableURL?.deletingLastPathComponent(), URL(fileURLWithPath: #filePath).deletingLastPathComponent()]
+        for start in starts.compactMap({ $0 }) {
+            var dir: URL? = start
+            for _ in 0..<10 {
+                guard let d = dir else { break }
+                let script = d.appendingPathComponent("dist/engine/sidecar.mjs")
+                if fm.fileExists(atPath: script.path) {
+                    return Located(node: try findNode(), script: script, remoteAssets: nil)
+                }
+                dir = d.path == "/" ? nil : d.deletingLastPathComponent()
             }
-            dir = d.deletingLastPathComponent()
         }
         throw LaunchError.noEngine
     }
