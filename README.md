@@ -74,6 +74,7 @@ Get the latest installer from the **[Releases page](https://github.com/zacian-dn
 - `KEY-…-mac-x64.dmg` — Intel Macs
 - `KEY-…-windows-x64-setup.exe` — Windows 10/11
 - `KEY-…-linux-x64.AppImage` — Linux
+- `KEY-…-mac-arm64-native.zip` — **preview** of the native Mac app (Apple Silicon, macOS 14+); re-enter your API keys in Settings → Accounts
 
 KEY shows a green **UPDATE** button in the top bar when a newer release is out.
 

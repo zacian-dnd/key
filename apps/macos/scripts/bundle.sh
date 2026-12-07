@@ -147,8 +147,9 @@ else
 fi
 
 if [[ $ZIP == 1 ]]; then
-  ditto -c -k --keepParent "$APP" "$OUT/KEY-$VERSION-mac-$ARCH.zip"
-  echo "Zipped: $OUT/KEY-$VERSION-mac-$ARCH.zip"
+  # "-native" keeps it apart from the Electron build's KEY-<version>-mac-<arch>.dmg in a release.
+  ditto -c -k --keepParent "$APP" "$OUT/KEY-$VERSION-mac-$ARCH-native.zip"
+  echo "Zipped: $OUT/KEY-$VERSION-mac-$ARCH-native.zip"
 fi
 
 printf '\n\033[1mDone:\033[0m %s\n' "$APP"
