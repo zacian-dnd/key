@@ -377,7 +377,7 @@ export class Orchestrator {
       this.log.record(name, e);
       if (e.kind === 'result' || e.kind === 'session') return;
       if (e.kind === 'status' && e.state !== 'waiting' && e.state !== 'running') return;
-      this.send(e);
+      this.send(e.kind === 'text' || e.kind === 'thinking' || e.kind === 'tool_start' ? { ...e, who: name } : e);
     };
   }
 
@@ -391,7 +391,7 @@ export class Orchestrator {
       switch (e.kind) {
         case 'tool_start':
           if (e.op === 'write' && e.target.kind === 'file') files.add(e.target.key);
-          this.send({ ...e, id: ns(e.id), agentId: agent(e.agentId) });
+          this.send({ ...e, id: ns(e.id), agentId: agent(e.agentId), who: name });
           return;
         case 'tool_end':
           this.send({ ...e, id: ns(e.id) });
@@ -401,7 +401,7 @@ export class Orchestrator {
           return;
         case 'text':
         case 'thinking':
-          this.send({ ...e, agentId: agent(e.agentId) });
+          this.send({ ...e, agentId: agent(e.agentId), who: name });
           return;
         case 'status':
           if (e.state === 'waiting' || e.state === 'running') this.send(e);
@@ -438,7 +438,7 @@ export class Orchestrator {
       // parallel workers each get their own worktree, merged back when they finish
       const fork = ctx.ws ? await this.missions.fork(ctx.projectId, name.split(' · ')[0]) : null;
       const cwd = fork?.path ?? s.cwd;
-      this.send({ kind: 'tool_start', id: dlg, agentId: ROOT_AGENT, name: 'Delegate', op: 'spawn', target: { kind: 'agent', key: 'agent', label: name, detail: task }, input: { to: name, task: label } });
+      this.send({ kind: 'tool_start', id: dlg, agentId: ROOT_AGENT, name: 'Delegate', op: 'spawn', target: { kind: 'agent', key: 'agent', label: name, detail: task }, input: { to: name, task: label }, who: leadName });
       this.send({ kind: 'agent_spawn', id: dlg, parentId: ROOT_AGENT, description: `${name} · ${label}`, subagentType: 'CREW' });
       this.log.add(leadName, 'delegate', `to ${name}: ${task}`);
       const slot = this.slot(member, 'worker');
@@ -499,7 +499,7 @@ export class Orchestrator {
     const aName = memberName(s, author);
     const id = `rev-${++this.seq}`;
     this.send({ kind: 'review', stage: 'start', reviewer: rName, author: aName, round });
-    this.send({ kind: 'tool_start', id, agentId: ROOT_AGENT, name: 'Review', op: 'spawn', target: { kind: 'agent', key: 'agent', label: rName, detail: `Cross review of ${aName}'s changes` }, input: { reviewer: rName, round } });
+    this.send({ kind: 'tool_start', id, agentId: ROOT_AGENT, name: 'Review', op: 'spawn', target: { kind: 'agent', key: 'agent', label: rName, detail: `Cross review of ${aName}'s changes` }, input: { reviewer: rName, round }, who: aName });
     this.send({ kind: 'agent_spawn', id, parentId: ROOT_AGENT, description: `${rName} · cross review`, subagentType: 'REVIEW' });
     const slot = this.slot(reviewer, 'worker');
     slot.handler = this.workerHandler(rName, id, new Set());

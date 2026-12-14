@@ -9,6 +9,7 @@ import {
   forkWorkspace,
   mergeFork,
   missionDiff,
+  commitDiff,
   repoStatus,
   rollback,
   startMission,
@@ -152,6 +153,11 @@ export class MissionControl {
   diff(projectId: string) {
     const l = this.live.get(projectId);
     return l ? missionDiff(l.ws) : null;
+  }
+
+  commitDiff(projectId: string, sha: string) {
+    const l = this.live.get(projectId);
+    return l ? commitDiff(l.ws, sha) : null;
   }
 
   setStatus(projectId: string, status: MissionStatus, extra: Partial<MissionInfo> = {}): void {

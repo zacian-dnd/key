@@ -348,6 +348,8 @@ ipcMain.handle('key:syncInstructionsNow', (_e, prefer?: string) => {
   const r = crew.syncInstructionsNow(loadSettings(), typeof prefer === 'string' && prefer ? prefer : undefined);
   return r;
 });
+ipcMain.handle('key:missionDiff', async () => (await crew.missions.diff(loadSettings().activeProjectId)?.catch(() => null)) ?? null);
+ipcMain.handle('key:checkpointDiff', async (_e, sha: string) => (await crew.missions.commitDiff(loadSettings().activeProjectId, String(sha))?.catch(() => null)) ?? null);
 ipcMain.handle('key:memberStats', (_e, provider: string, model: string) => crew.stats.all(StatsStore.key(String(provider), String(model))));
 
 // ---------------------------------------------------------------- skills

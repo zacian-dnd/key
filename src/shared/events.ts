@@ -27,8 +27,9 @@ export interface TodoItem {
 export type HudEvent =
   | { kind: 'session'; sessionId: string; model: string; cwd: string; tools: string[]; permissionMode: string; provider?: ProviderId }
   | { kind: 'status'; state: 'idle' | 'running' | 'waiting' | 'error'; note?: string }
-  | { kind: 'text'; agentId: string; text: string }
-  | { kind: 'thinking'; agentId: string }
+  /** `who` = the crew member (model) that produced the event, when KEY knows it. */
+  | { kind: 'text'; agentId: string; text: string; who?: string }
+  | { kind: 'thinking'; agentId: string; who?: string }
   | {
       kind: 'tool_start';
       id: string;
@@ -37,6 +38,7 @@ export type HudEvent =
       op: ToolOp;
       target: ToolTarget;
       input: Record<string, unknown>;
+      who?: string;
     }
   | { kind: 'tool_end'; id: string; isError: boolean; summary: string }
   | { kind: 'agent_spawn'; id: string; parentId: string; description: string; subagentType?: string }
@@ -304,6 +306,10 @@ export interface KeyApi {
   /** Resolve an instruction-file conflict by choosing the file to keep. */
   syncInstructionsNow(prefer?: string): Promise<{ action: 'none' | 'synced' | 'conflict'; message: string; files?: string[] }>;
   /** Track record per kind of task, for one crew member. */
+  /** Everything the current mission changed (null when there is no live mission). */
+  missionDiff(): Promise<{ diff: string; stat: string; files: string[] } | null>;
+  /** What one checkpoint changed. */
+  checkpointDiff(sha: string): Promise<{ diff: string; stat: string; files: string[] } | null>;
   memberStats(provider: string, model: string): Promise<Record<string, { runs: number; ok: number; fail: number; rejected: number }>>;
   /** Skills: KEY's library plus other tools' skills, for the current project. */
   listSkills(): Promise<SkillInfo[]>;

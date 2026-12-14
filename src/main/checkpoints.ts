@@ -252,6 +252,16 @@ export async function missionDiff(ws: Workspace, maxChars = 60000): Promise<{ di
   return { diff, stat, files: names };
 }
 
+/** What one checkpoint (commit) changed. */
+export async function commitDiff(ws: Workspace, sha: string, maxChars = 60000): Promise<{ diff: string; stat: string; files: string[] }> {
+  if (!/^[0-9a-f]{7,40}$/.test(sha)) throw new GitError('Not a checkpoint id.');
+  const stat = (await git(ws.path, ['show', '--format=', '--stat', sha])).out.trim();
+  const names = (await git(ws.path, ['show', '--format=', '--name-only', sha])).out.split('\n').filter(Boolean);
+  let diff = (await git(ws.path, ['show', '--format=', sha])).out;
+  if (diff.length > maxChars) diff = diff.slice(0, maxChars) + `\n… (diff truncated at ${maxChars} characters)`;
+  return { diff, stat, files: names };
+}
+
 /** Roll the mission back to a checkpoint (or to where it started). */
 export async function rollback(ws: Workspace, sha: string): Promise<void> {
   if (!/^[0-9a-f]{7,40}$/.test(sha)) throw new GitError('Not a checkpoint id.');

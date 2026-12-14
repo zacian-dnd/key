@@ -102,6 +102,8 @@ export function getApi(): KeyApi {
     loadReplay: async () => null,
     syncInstructionsNow: async () => ({ action: 'none', message: 'Needs the desktop app.' }),
     memberStats: async () => ({}),
+    missionDiff: async () => null,
+    checkpointDiff: async () => null,
     removeProject: async () => settings,
     listSkills: async () => DEMO_SKILLS.map((x) => ({ ...x, enabled: !settings.skillsOff.includes(x.name) })),
     readSkill: async () => null,
