@@ -155,10 +155,10 @@ export function openSettings(
   const claudeModelOptions = MODELS.map((m) => `<option value="${m.id}" ${m.id === s.model ? 'selected' : ''}>${m.label}</option>`).join('');
 
   const { el, close } = openModal(`
-    <h3>${opts.welcome ? 'WELCOME, OPERATOR' : 'SYSTEM CONFIGURATION'}</h3>
+    <h3>${opts.welcome ? 'WELCOME' : 'SETTINGS'}</h3>
     <p class="lead">${
       opts.welcome
-        ? 'KEY runs the same agent engine as Claude Code, with a holographic view of everything it does. Pick the AI that powers it, or watch the demo first.'
+        ? 'KEY runs the same agent engine as Claude Code, with a timeline of everything it does. Pick the AI that powers it, or watch the demo first.'
         : 'Changes apply to the next task you run.'
     }</p>
 

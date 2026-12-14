@@ -8,155 +8,125 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div id="stage"></div>
-
-    <svg id="reticle" viewBox="0 0 600 600" aria-hidden="true">
-      <circle cx="300" cy="300" r="286" class="r1" />
-      <circle cx="300" cy="300" r="270" class="r2" />
-      <g class="spin"><path d="M300 22 A278 278 0 0 1 512 120" class="arc" /><path d="M88 480 A278 278 0 0 1 40 360" class="arc" /></g>
-      <g class="spin-rev"><path d="M560 300 A260 260 0 0 1 470 495" class="arc thin" /><path d="M120 110 A260 260 0 0 1 220 52" class="arc thin" /></g>
-    </svg>
-
-    <div class="hud">
+    <div class="app">
       <header class="topbar">
-        <div class="brand">
-          <svg viewBox="0 0 40 40" class="logo" aria-hidden="true">
-            <circle cx="20" cy="20" r="17" />
-            <circle cx="20" cy="20" r="10" class="inner" />
-            <path d="M20 3 V10 M20 30 V37 M3 20 H10 M30 20 H37" />
-          </svg>
-          <div>
-            <div class="name">KEY</div>
-            <div class="sub">AGENT COMMAND DECK</div>
-          </div>
-        </div>
-        <div class="status-chip" id="status-chip"><span class="dot"></span><span id="status-text">STANDBY</span></div>
-        <div class="meta">
-          <span class="meta-item"><span class="k">ENGINE</span><span id="meta-engine">—</span></span>
-          <span class="meta-item"><span class="k">MODEL</span><span id="meta-model">—</span></span>
-          <span class="meta-item"><span class="k">MODE</span><span id="meta-mode">—</span></span>
+        <button class="tb-btn icon" id="btn-rail" title="Show or hide the sidebar" aria-label="Toggle sidebar">☰</button>
+        <div class="brand"><span class="mark" aria-hidden="true"></span><span class="name">KEY</span></div>
+        <div class="status-chip" id="status-chip"><span class="dot"></span><span id="status-text">IDLE</span></div>
+        <div class="proj-line" title="Current project">
+          <span id="proj-name">—</span>
+          <span class="branch" id="proj-branch" hidden></span>
         </div>
         <div class="spacer"></div>
-        <div class="clock" id="clock">00:00:00</div>
+        <div class="crew-ctl">
+          <div class="seg-mini" id="mode-seg" role="group" aria-label="Crew mode">
+            <button type="button" data-mode="single" title="One model works; if it runs out of usage the next one takes over">Single</button>
+            <button type="button" data-mode="advisor" title="The first model plans and delegates work to the rest of the crew">Advisor</button>
+            <button type="button" data-mode="routed" title="KEY sends each task to the model that fits it, and learns from the results">Routed</button>
+          </div>
+          <label class="check small" title="When a model runs out of usage, hand its work to the next one"><input type="checkbox" id="failover" /> Failover</label>
+        </div>
+        <div class="meter" id="meter" title="Tokens and spend this session"><span id="t-tokens">0</span><span class="u">tok</span><span class="sep">·</span><span id="t-cost">$0.00</span></div>
         <div class="top-actions">
-          <button class="icon-btn" id="btn-labels" title="Show all labels (L)">LABELS</button>
-          <button class="icon-btn" id="btn-view" title="Reset view (R)">VIEW</button>
-          <button class="icon-btn" id="btn-sound" title="Sound effects">SFX</button>
-          <a class="icon-btn update" id="btn-update" hidden target="_blank" rel="noopener">UPDATE</a>
-<button class="icon-btn" id="btn-skills" title="Skills the crew can use">SKILLS</button>
-          <button class="icon-btn" id="btn-phone" title="Control KEY from your phone">PHONE</button>
-          <button class="icon-btn" id="btn-voice" title="Speak results aloud">VOICE</button>
-          <button class="icon-btn" id="btn-settings" title="Settings (⌘/Ctrl+,)">CONFIG</button>
+          <a class="tb-btn update" id="btn-update" hidden target="_blank" rel="noopener">UPDATE</a>
+          <button class="tb-btn" id="btn-skills" title="Skills the crew can use">SKILLS</button>
+          <button class="tb-btn" id="btn-phone" title="Control KEY from your phone">PHONE</button>
+          <button class="tb-btn icon" id="btn-settings" title="Settings (⌘/Ctrl+,)" aria-label="Settings">⚙</button>
         </div>
       </header>
 
-      <nav id="nav">
-        <button data-view="galaxy" title="The galaxy of all your projects">◉ GALAXY</button>
-        <span class="sep">›</span>
-        <button data-view="system" id="nav-system" title="This project's solar system">SYSTEM</button>
-        <span class="sep">›</span>
-        <button data-view="bridge" title="Board the mothership (or right-click it)">⌂ BRIDGE</button>
-      </nav>
-      <div class="view-hint" id="hint-system">RIGHT-CLICK THE MOTHERSHIP TO BOARD THE BRIDGE · CLICK A PLANET, SHIP OR ASTEROID TO INSPECT</div>
-
-      <div id="galaxy-ui">
-        <div class="gx-head"><span id="galaxy-count">EMPTY GALAXY</span><button class="btn small" id="btn-port" title="Bring over projects from Claude Code, Codex, Cursor, VS Code…">⇪ PORT PROJECTS</button><button class="engage" id="btn-add-system">+ NEW STAR SYSTEM</button></div>
-        <div class="gx-hint">Each star system is a project with its own crew. Click one to fly in.</div>
-        <div id="galaxy-empty" class="gx-empty">
-          <div class="gx-empty-title">THE GALAXY IS EMPTY</div>
-          <p>Every project you add becomes a star system — and the galaxy grows with each one.</p>
-          <div id="galaxy-port" class="gx-port" hidden>
-            <p id="galaxy-port-text"></p>
-            <button class="engage" id="btn-port-2">⇪ PORT THEM INTO KEY</button>
+      <div class="body">
+        <aside class="rail" id="rail">
+          <section class="rail-sec">
+            <div class="rail-head"><span>PROJECTS</span></div>
+            <ul id="projects" class="projects"></ul>
+            <div class="rail-btns">
+              <button class="btn small" id="btn-add-project">+ Add project</button>
+              <button class="btn small" id="btn-port" title="Bring over projects from Claude Code, Codex, Cursor, VS Code…">⇪ Port projects</button>
+            </div>
+          </section>
+          <section class="rail-sec">
+            <div class="rail-head"><span>CREW</span><button class="link-btn" id="btn-usage" title="Re-check usage and retry models marked out">↻ usage</button></div>
+            <ul id="crew" class="crew"><li class="empty">Loading crew…</li></ul>
+          </section>
+          <details class="rail-sec mset" id="mset-wrap">
+            <summary>MISSION SETTINGS</summary>
+            <div id="mset" class="sys-wrap"></div>
+          </details>
+          <div class="rail-foot">
+            <button class="chip" id="btn-sound" title="Sound effects">Sound</button>
+            <button class="chip" id="btn-voice" title="Speak results aloud">Voice</button>
           </div>
-          <button class="engage" id="btn-add-system-2">+ CREATE YOUR FIRST STAR SYSTEM</button>
-        </div>
+        </aside>
+
+        <main class="main" id="main">
+          <div class="empty-card" id="empty-card" hidden>
+            <div class="ec-inner">
+              <div class="ec-title">Add a project</div>
+              <p>KEY works inside a folder. Add one and each task becomes a mission you can watch on the timeline, review as a diff, and roll back.</p>
+              <div id="empty-port" class="ec-port" hidden>
+                <p id="empty-port-text"></p>
+                <button class="engage" id="btn-port-2">⇪ Port them into KEY</button>
+              </div>
+              <button class="engage" id="btn-add-project-2">+ Add a project</button>
+              <button class="btn" id="btn-demo-2">▶ Watch a demo</button>
+            </div>
+          </div>
+
+          <div class="mission-head" id="mission-head"></div>
+          <div class="replay-bar" id="replay-bar" hidden>
+            <button class="chip" data-act="play" title="Play / pause (space)">▶</button>
+            <div class="rp-speed">
+              <button data-speed="1">1×</button><button data-speed="4" class="on">4×</button><button data-speed="16">16×</button>
+            </div>
+            <input type="range" min="0" max="1000" value="0" step="1" class="rp-slider" aria-label="Mission timeline" />
+            <span class="rp-time">0:00 / 0:00</span>
+            <span class="rp-title" id="rp-title"></span>
+            <button class="chip live" data-act="live" title="Back to the live mission (Esc)">● LIVE</button>
+          </div>
+          <div class="tl-wrap" id="tl-wrap">
+            <div id="tl-host"></div>
+            <div class="tl-empty" id="tl-empty">The timeline fills in as the crew works — every prompt, tool call, handoff and checkpoint.</div>
+          </div>
+
+          <div class="split" id="split">
+            <section class="pane pane-diff" id="pane-diff">
+              <div class="pane-head" id="diff-head" hidden><button class="link-btn" id="diff-back">← All changes</button></div>
+              <div class="diff-host" id="diff-host"></div>
+            </section>
+            <div class="divider" id="divider" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
+            <section class="pane pane-tr" id="pane-tr">
+              <div class="pane-head"><span>TRANSCRIPT</span><button class="link-btn" id="btn-clear" title="Clear the transcript">clear</button></div>
+              <details class="todos-wrap" id="todos-wrap" hidden>
+                <summary><span>MISSION PLAN</span><span class="count" id="todo-count"></span></summary>
+                <ul id="todos" class="todos"></ul>
+              </details>
+              <div id="feed" class="feed"></div>
+            </section>
+          </div>
+
+          <footer class="composer">
+            <div class="command-box">
+              <textarea id="prompt" rows="1" placeholder="Give KEY a task…  (Enter to send · Shift+Enter for a new line)" spellcheck="false"></textarea>
+              <button class="engage" id="btn-send" title="Run (Enter)">ENGAGE</button>
+              <button class="abort" id="btn-stop" title="Stop (Esc)" hidden>ABORT</button>
+            </div>
+            <div class="command-meta">
+              <button class="chip" id="chip-folder" title="Choose the folder KEY works in"><span class="k">DIR</span><span id="cwd-text">—</span></button>
+              <button class="chip" id="chip-new" title="Start a fresh conversation">NEW SESSION</button>
+              <button class="chip" id="chip-demo" title="Watch a simulated mission">▶ DEMO</button>
+            </div>
+          </footer>
+        </main>
       </div>
-
-      <div id="bridge-ui">
-        <div class="br-head">
-          <span class="br-title">⌂ BRIDGE</span>
-          <div class="seg2 small" id="bridge-mode">
-            <button type="button" data-mode="single">SINGLE + FAILOVER</button>
-            <button type="button" data-mode="advisor">★ ADVISOR DELEGATES</button>
-            <button type="button" data-mode="routed" title="KEY sends each task to the model that fits it — strong models for planning, cheap or local ones for tests and boilerplate — and learns from the results">⚡ SMART ROUTING</button>
-          </div>
-          <label class="check"><input type="checkbox" id="bridge-failover" /> Failover</label>
-          <button class="btn" id="btn-exit-bridge">⟵ LEAVE BRIDGE</button>
-        </div>
-        <div class="gx-hint">Click a seat to edit that model's station · the empty seat adds a model · right-click to leave</div>
-      </div>
-      <aside id="station" class="panel station" hidden></aside>
-      <aside id="systems" class="panel systems"></aside>
-
-      <aside class="panel left">
-        <div class="panel-head"><span>ACTIVITY STREAM</span><button class="link-btn" id="btn-clear" title="Clear the stream">CLEAR</button></div>
-        <div id="feed" class="feed"></div>
-      </aside>
-
-      <aside class="panel right">
-        <section>
-          <div class="panel-head"><span>CREW</span><span class="count" id="crew-mode"></span><button class="link-btn" id="btn-usage" title="Re-check usage and retry models marked out">↻ USAGE</button></div>
-          <ul id="crew" class="crew"><li class="empty">Loading crew…</li></ul>
-        </section>
-        <section id="mission-sec" hidden>
-          <div class="panel-head"><span>MISSION BRANCH</span><span class="count">GIT CHECKPOINTS</span></div>
-          <div id="mission" class="mission-branch"></div>
-        </section>
-        <section>
-          <div class="panel-head"><span>MISSION PLAN</span><span class="count" id="todo-count"></span></div>
-          <ul id="todos" class="todos"><li class="empty">Awaiting orders.</li></ul>
-        </section>
-        <section>
-          <div class="panel-head"><span>TELEMETRY</span></div>
-          <div class="telemetry">
-            <div class="tm"><span class="k">ELAPSED</span><span class="v" id="t-elapsed">00:00</span></div>
-            <div class="tm"><span class="k">TOOL CALLS</span><span class="v" id="t-tools">0</span></div>
-            <div class="tm"><span class="k">FILES READ</span><span class="v" id="t-files">0</span></div>
-            <div class="tm"><span class="k">MODIFIED</span><span class="v amber" id="t-written">0</span></div>
-            <div class="tm"><span class="k">COMMANDS</span><span class="v" id="t-cmds">0</span></div>
-            <div class="tm"><span class="k">SUBAGENTS</span><span class="v violet" id="t-agents">0</span></div>
-            <div class="tm"><span class="k">TOKENS</span><span class="v" id="t-tokens">0</span></div>
-            <div class="tm"><span class="k" id="t-cost-k">COST</span><span class="v green" id="t-cost">$0.00</span></div>
-          </div>
-          <div class="bars" id="op-bars"></div>
-        </section>
-        <section class="inspector" id="inspector">
-          <div class="panel-head"><span>TARGET LOCK</span><button class="link-btn" id="btn-unlock" hidden>RELEASE</button></div>
-          <div id="inspector-body" class="inspector-body"><div class="empty">Click any node in the map to inspect it.</div></div>
-        </section>
-      </aside>
-
-      <footer class="command">
-        <div class="command-meta">
-          <button class="chip" id="chip-folder" title="Choose the folder KEY works in"><span class="k">DIR</span><span id="cwd-text">—</span></button>
-          <button class="chip" id="chip-new" title="Start a fresh conversation (keeps the map)">NEW SESSION</button>
-          <button class="chip" id="chip-demo" title="Watch a simulated mission">▶ DEMO</button>
-          <button class="chip" id="chip-replay" title="Scrub back through how a past mission unfolded">⏪ REPLAY</button>
-        </div>
-        <div id="replay" class="replay" hidden></div>
-        <div class="command-box">
-          <span class="prompt-glyph">›</span>
-          <textarea id="prompt" rows="1" placeholder="Give KEY a task…  e.g. “Find why the login test fails and fix it”" spellcheck="false"></textarea>
-          <button class="engage" id="btn-send" title="Run (Enter)">ENGAGE</button>
-          <button class="abort" id="btn-stop" title="Stop (Esc)" hidden>ABORT</button>
-        </div>
-      </footer>
-
-      <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
     </div>
 
     <div id="modal-root"></div>
 
     <div id="boot">
       <div class="boot-inner">
-        <svg viewBox="0 0 200 200" class="boot-ring" aria-hidden="true">
-          <circle cx="100" cy="100" r="90" class="a" />
-          <circle cx="100" cy="100" r="74" class="b" />
-          <circle cx="100" cy="100" r="58" class="c" />
-        </svg>
         <div class="boot-title">KEY</div>
-        <div class="boot-lines" id="boot-lines"></div>
+        <div class="boot-bar"><i></i></div>
       </div>
     </div>
 

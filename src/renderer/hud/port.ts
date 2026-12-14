@@ -21,8 +21,8 @@ export function toolList(scan: PortScan): string {
 }
 
 /**
- * Port projects from the user's other AI coding tools: each becomes a star
- * system (with the current crew), optionally with the requests made there and
+ * Port projects from the user's other AI coding tools: each becomes a project
+ * (with the current crew), optionally with the requests made there and
  * the tools' skills.
  */
 export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void, preScan?: PortScan): void {
@@ -63,8 +63,8 @@ export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void
       <h3>⇪ PORT PROJECTS</h3>
       ${
         scan.projects.length
-          ? `<p class="lead">Found ${fresh.length} project${fresh.length === 1 ? '' : 's'} you worked on with ${esc(toolList(scan) || 'other tools')}. Each one you pick becomes a star system with your current crew. Nothing in the folders changes.</p>`
-          : '<p class="lead">No projects from Claude Code, Codex, Cursor, VS Code, Windsurf, Gemini CLI or OpenCode were found on this computer. You can still add folders with + NEW STAR SYSTEM.</p>'
+          ? `<p class="lead">Found ${fresh.length} project${fresh.length === 1 ? '' : 's'} you worked on with ${esc(toolList(scan) || 'other tools')}. Each one you pick becomes a project with your current crew. Nothing in the folders changes.</p>`
+          : '<p class="lead">No projects from Claude Code, Codex, Cursor, VS Code, Windsurf, Gemini CLI or OpenCode were found on this computer. You can still add folders with + Add project.</p>'
       }
       ${
         fresh.length
@@ -143,9 +143,9 @@ export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void
       }
       body().innerHTML = `
         <h3>⇪ PORT COMPLETE</h3>
-        <p class="lead">${r.added} new star system${r.added === 1 ? '' : 's'} in your galaxy${r.skills ? ` · ${r.skills} skill${r.skills === 1 ? '' : 's'} copied to your library` : ''}${r.history ? ` · ${r.history} earlier request${r.history === 1 ? '' : 's'} brought along` : ''}.</p>
+        <p class="lead">${r.added} new project${r.added === 1 ? '' : 's'} in KEY${r.skills ? ` · ${r.skills} skill${r.skills === 1 ? '' : 's'} copied to your library` : ''}${r.history ? ` · ${r.history} earlier request${r.history === 1 ? '' : 's'} brought along` : ''}.</p>
         ${r.errors.length ? `<p>${r.errors.map((e) => `<span class="warn-text">✕ ${esc(e)}</span>`).join('<br/>')}</p>` : ''}
-        <div class="actions"><button class="btn primary" id="po-ok">VIEW GALAXY</button></div>`;
+        <div class="actions"><button class="btn primary" id="po-ok">DONE</button></div>`;
       const s = await api.getSettings();
       onDone(s);
       q('#po-ok').addEventListener('click', close);

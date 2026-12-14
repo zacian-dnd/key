@@ -1,49 +1,41 @@
-# KEY — a holographic command deck for AI crews
+# KEY — a timeline workbench for AI crews
 
-KEY is a desktop app for **macOS and Windows** that puts several AI models to work together — Claude (API key or your Pro/Max plan), OpenAI (API key or your ChatGPT plan), DeepSeek and local models — and shows everything they do as a live, interactive 3D map. It runs the same agent engines as Claude Code ([Claude Agent SDK](https://platform.claude.com/docs/en/agent-sdk/overview)) and OpenAI Codex ([Codex SDK](https://developers.openai.com/codex)), so every model can read and edit code, run commands and tests, and use MCP servers.
+KEY is a desktop app for **macOS and Windows** that puts several AI models to work together — Claude (API key or your Pro/Max plan), OpenAI (API key or your ChatGPT plan), DeepSeek and local models — and shows everything they do as a live timeline you can scrub, diff and roll back. It runs the same agent engines as Claude Code ([Claude Agent SDK](https://platform.claude.com/docs/en/agent-sdk/overview)) and OpenAI Codex ([Codex SDK](https://developers.openai.com/codex)), so every model can read and edit code, run commands and tests, and use MCP servers.
 
 **The crew idea:** you pick an **advisor** (say, Claude Opus) and a crew of other models, each with a note on what it's good at. The advisor plans the work and delegates each piece — with a detailed brief — to the most cost-efficient model for it (say, Haiku for Blender Python scripts). If any model runs out of usage, KEY hands its work to the next one that still has usage, with the full shared mission context, so nothing is lost in the switch.
 
-![KEY mid-mission](docs/screenshot.png)
+Type a task, hit **ENGAGE**, and watch it unfold in the workbench:
 
-Type a task, hit **ENGAGE**, and watch it play out in space:
+![The KEY workbench: one lane per model, checkpoints, a checkpoint's diff and the transcript](docs/workbench.png)
 
-- **The galaxy** — every project is a **star system** in a spiral galaxy. It starts empty and grows with each project you add (**+ NEW STAR SYSTEM**). Click a system to warp into it. Each project keeps its own crew and its own shared mission log.
-
-  ![The galaxy of projects](docs/galaxy.png)
-
-- **The solar system** — the project is the **sun**. Its files are a **belt of data asteroids**: dim when merely discovered, lit cyan when read, orange (and staying orange) once changed. Every kind of tool is a **planet**: **READ**, **SCAN** (search), **FORGE** (edits), **SHELL** (commands), **NET** (web) and **MCP**.
-- **Ships** — the crew's **mothership** orbits the sun. When any agent uses a tool, its **mini ship** launches and flies to that tool's planet, then beams to the exact file it's touching; it flies home when done. Workers the advisor delegates to fly in their provider's colour, so you can watch several models working at once. A **HANDOFF** alert fires when work moves to another model.
-- **The bridge** — right-click the mothership to board it. The ★ advisor sits on the elevated command seat; each active model has its own seat as a hologram. Click a seat to edit that station (provider, model, what it does on the crew), take command, or stand it down; the empty seat adds a model.
-
-  ![The bridge](docs/bridge.png)
-
-- **CREW panel** — every model on your crew with its live state and usage left: `% left` of a Claude/ChatGPT plan window, DeepSeek balance and spend, `OUT · back in 3h` when a plan is exhausted.
-- **HUD panels** — a live activity stream, the mission plan (to-do list), telemetry and a target inspector: click any planet, asteroid or ship to see its full history.
+- **Projects** — the left rail lists your projects (**+ Add project**, **⇪ Port projects**). Each keeps its own crew and its own shared mission log; a dot marks a project with a finished mission waiting to be applied.
+- **The timeline** — one **lane per model** (plus **You** at the top), left to right in the order things happened. Your prompts, every tool call (coloured by kind: read, edit, shell, search, web), text replies, delegations, handoffs between models, cross reviews, errors and the final result are nodes on it. Arrows show who delegated to whom and where a handoff went. Hover a node for its detail; click one to jump to it in the transcript. Long idle gaps are folded into a `⋯ 5m` break.
+- **Checkpoints** — every git commit a mission makes appears as a ◆ on the lane of the model that made it. Click one to see exactly what that step changed; right-click it for **Roll back to here**.
+- **Diff and transcript** — below the timeline, the left pane is a diff viewer (unified or split) that shows **All changes** the mission made so far, refreshed as it works, or one checkpoint's changes when you select it. The right pane is the readable transcript: your prompts, each model's replies (with a model chip), tool lines you can expand, handoffs, reviews and the mission report with cost, tokens and duration, plus the mission plan (to-do list). Drag the divider to resize.
+- **CREW** — every model on your crew with its live state (working / idle / out) and usage left: `% left` of a Claude/ChatGPT plan window, DeepSeek balance and spend, `OUT · back in 3h` when a plan is exhausted. Click a model to edit the crew in settings.
+- **Top bar** — status, current project and branch, the crew mode (**Single**, **Advisor**, **Routed**) with the **Failover** switch, and a tokens/spend meter.
 - **Authorization prompts** — before editing files or running commands (in the default mode), KEY asks you, showing the exact command or a diff.
 - **Optional voice** — KEY can read mission reports aloud.
 
 ## Missions: checkpoints, cross review and smart routing
 
-Board the bridge to find **SHIP SYSTEMS** on the left. Each star system has its own settings:
+Open **MISSION SETTINGS** in the left rail. Each project has its own:
 
-![A mission after cross review, waiting to be applied](docs/missions.png)
-
-- **Git checkpoints** (on by default in a git project) — every mission runs on its own branch in its own [git worktree](https://git-scm.com/docs/git-worktree), so your folder stays untouched while the crew works. Every step that changes files becomes a commit, labelled with the model that made it. The **MISSION BRANCH** panel lists the checkpoints: **↺ BACK HERE** rolls back to any of them, **↺ UNDO ALL** undoes the whole mission. Workers the advisor delegates to each get their own worktree and are merged back when done, so parallel agents never clash. Not a git repo yet? **INIT GIT** makes one. Uncommitted work in your folder is carried into the mission, and is never touched when the mission is applied.
+- **Git checkpoints** (on by default in a git project) — every mission runs on its own branch in its own [git worktree](https://git-scm.com/docs/git-worktree), so your folder stays untouched while the crew works. Every step that changes files becomes a commit, labelled with the model that made it. The mission header above the timeline shows the branch, the number of checkpoints and the review verdict: right-click any checkpoint to roll back to it, or press **↺ UNDO ALL** to undo the whole mission. Workers the advisor delegates to each get their own worktree and are merged back when done, so parallel agents never clash. Not a git repo yet? **INIT GIT** makes one. Uncommitted work in your folder is carried into the mission, and is never touched when the mission is applied.
 - **Auto-apply** — finished missions go into your folder automatically. Turn it off to review first and press **APPLY** (or **DISCARD**), on the desktop or from your phone.
 - **Cross review** — before anything is applied, a model from *another* provider reviews the diff (read-only) and gives a verdict. If it asks for changes, the author fixes them and the reviewer looks again (up to 2 rounds). Claude and GPT catch different mistakes. Review only runs when a mission actually has changes to apply. Pick the reviewer, or let KEY choose one from a different model family.
-- **⚡ Smart routing** — a third crew mode next to *Single* and *Advisor*. KEY classifies each task (planning, debugging, feature work, tests, refactors, docs, boilerplate…) and sends it to the model that fits: a strong model for planning and hard bugs, a cheap or local one for tests, renames and boilerplate. The model's own description on its station counts, and so does how much usage it has left.
-- **Learning from results** — KEY records which model succeeded or failed at which kind of task, and which ones reviewers sent back. Routing uses this, the advisor sees it in its crew roster, and each station on the bridge shows its **track record**.
+- **⚡ Smart routing** — a third crew mode next to *Single* and *Advisor*. KEY classifies each task (planning, debugging, feature work, tests, refactors, docs, boilerplate…) and sends it to the model that fits: a strong model for planning and hard bugs, a cheap or local one for tests, renames and boilerplate. The model's own description in the crew editor counts, and so does how much usage it has left.
+- **Learning from results** — KEY records which model succeeded or failed at which kind of task, and which ones reviewers sent back. Routing uses this, the advisor sees it in its crew roster, and the advisor can see how each model has done.
 - **One instructions file** — keeps `CLAUDE.md`, `AGENTS.md` and `GEMINI.md` identical, so every model follows the same project rules. Edit any one of them; KEY copies it to the others before the next mission. If two were edited differently, KEY asks which one to keep instead of overwriting.
 - **Local context compression** — with a local model set up (Ollama, LM Studio…), it summarises older parts of the mission log in the background, so handoffs between cloud models stay small and cheap. It runs on your machine, so it costs nothing.
 
-**⏪ REPLAY** (under the map) records every mission. Pick one, then play it at 1×, 4× or 16×, or drag the timeline to scrub back and watch ships fly, files light up and models hand off. **● LIVE** returns to the live map. It's handy for debugging, and it makes a good demo video.
+**REPLAY** (top right of the mission header) lists every recorded mission in the project. Pick one and the timeline rebuilds itself from the recording: play it at 1×, 4× or 16×, or drag the scrubber — the red playhead moves along the lanes, the transcript dims what hasn't happened yet. **● LIVE** (or **Esc**) returns to the live mission. It's handy for debugging, and it makes a good demo video.
 
 Every model gets the same project context: KEY keeps one **shared mission log** (every request, reply, action and handoff from every model) and briefs any model that joins from it; the advisor can read the whole log on demand. Instruction files are shared across engines too — Codex reads `CLAUDE.md`, and Claude's engine reads `AGENTS.md` (plus `GEMINI.md`, `.cursorrules` and Copilot instructions).
 
 ## Bring your projects over
 
-Already using Claude Code, Codex, Cursor, VS Code, Windsurf, Gemini CLI or OpenCode? **⇪ PORT PROJECTS** (in the galaxy view, and offered automatically when the galaxy is empty) finds every folder you've worked on with them and turns the ones you pick into star systems, each with your current crew. Nothing in the folders changes.
+Already using Claude Code, Codex, Cursor, VS Code, Windsurf, Gemini CLI or OpenCode? **⇪ Port projects** (in the left rail, and offered automatically on an empty workbench) finds every folder you've worked on with them and turns the ones you pick into projects, each with your current crew. Nothing in the folders changes.
 
 ![Porting projects from other AI tools](docs/port.png)
 
@@ -87,7 +79,7 @@ xattr -cr /Applications/KEY.app
 
 ### Set up
 
-1. Open **CONFIG** and set up **Connections** for the providers you have (a ✓ shows which are ready):
+1. Open **Settings** (the ⚙ button) and set up **Connections** for the providers you have (a ✓ shows which are ready):
 
    | Connection | What you need | Usage shown as |
    | --- | --- | --- |
@@ -99,7 +91,7 @@ xattr -cr /Applications/KEY.app
    | **Local model** | [Ollama](https://ollama.com) 0.14+, [LM Studio](https://lmstudio.ai) 0.4.1+, llama.cpp's server… | `FREE` |
 
    Keys are stored encrypted on your computer (macOS Keychain / Windows DPAPI) and only ever sent to the provider they belong to.
-2. Build your **Crew** at the top of CONFIG: add models, pick each one's provider and model, and describe what it's good at (e.g. *"Cheapest — great at Blender Python"*). Click ★ to choose the advisor/lead, use ↑↓ to set the failover order, and pick a mode:
+2. Build your **Crew** at the top of Settings: add models, pick each one's provider and model, and describe what it's good at (e.g. *"Cheapest — great at Blender Python"*). Click ★ to choose the advisor/lead, use ↑↓ to set the failover order, and pick a mode:
    - **Single model + failover** — the ★ model does the work; if it runs out, the next one takes over.
    - **★ Advisor delegates to crew** — the ★ model plans and hands tasks to the others via KEY's `delegate` tool.
 3. Click the **DIR** chip above the command box to choose the project folder KEY may work in.
@@ -113,18 +105,18 @@ KEY has no Claude login screen of its own, and it never reads, stores or forward
 
 1. Install Claude Code from [code.claude.com](https://code.claude.com).
 2. In a terminal, run `claude`, type `/login`, and sign in with your Claude account.
-3. In KEY: **CONFIG → My Claude plan → CHECK SIGN-IN**. It should show e.g. `✓ Max plan · you@example.com`.
+3. In KEY: **Settings → My Claude plan → CHECK SIGN-IN**. It should show e.g. `✓ Max plan · you@example.com`.
 
 Usage counts toward your plan's normal limits. (If you've made a long-lived token with `claude setup-token` and exported it as `CLAUDE_CODE_OAUTH_TOKEN`, that works too.)
 
 #### Using your ChatGPT plan
 
-KEY runs OpenAI's **Codex** engine, which signs in on OpenAI's own page: **CONFIG → Connections → My ChatGPT plan → SIGN IN WITH CHATGPT**. Codex stores the login; KEY never sees it. The Codex engine can't pause to ask permission, so instead it's sandboxed: in *Ask before acting* and *Auto-accept edits* it may only change files inside the working folder and has no network; *Plan only* is read-only; *Full autonomy* removes the sandbox.
+KEY runs OpenAI's **Codex** engine, which signs in on OpenAI's own page: **Settings → Connections → My ChatGPT plan → SIGN IN WITH CHATGPT**. Codex stores the login; KEY never sees it. The Codex engine can't pause to ask permission, so instead it's sandboxed: in *Ask before acting* and *Auto-accept edits* it may only change files inside the working folder and has no network; *Plan only* is read-only; *Full autonomy* removes the sandbox.
 
 #### Using a local model
 
 1. Start your server and download a model, e.g. `ollama pull qwen3-coder`.
-2. **CONFIG → Local model**, click the **Ollama** / **LM Studio** / **llama.cpp** preset (or type any address), then **DETECT** to list your models and pick one.
+2. **Settings → Local model**, click the **Ollama** / **LM Studio** / **llama.cpp** preset (or type any address), then **DETECT** to list your models and pick one.
 
 Choose a model that's good at tool use with 32k+ context (Qwen3-Coder, GPT-OSS, Devstral…). Small models often struggle with multi-step agent work. Web search isn't available with local models or DeepSeek; everything else (reading, editing, running commands, subagents) works through the same engine.
 
@@ -138,7 +130,7 @@ Give new missions, approve actions and watch your crew from your phone, even whe
 2. Scan the QR code with your phone's camera and open the link. Use your browser's **Add to Home Screen** to get a KEY app icon.
 3. **Away from home:** install the free [Tailscale](https://tailscale.com/download) app on your computer *and* your phone, signed in with the same account. KEY then shows a green **"works anywhere"** QR code. Tailscale is an encrypted private network, so KEY is never exposed to the open internet. (Without Tailscale the phone needs to be on the same Wi-Fi.)
 
-On the phone you get the live feed, your crew with usage left, a radar of the solar system with ships flying to tool planets, big **ALLOW / DENY** buttons for approvals (answer on either device; the other one closes), and **ENGAGE / ABORT** plus star-system switching.
+On the phone you get the live feed, your crew with usage left, a radar of the solar system with ships flying to tool planets, big **ALLOW / DENY** buttons for approvals (answer on either device; the other one closes), and **ENGAGE / ABORT** plus project switching.
 
 - The QR code holds a secret pairing key; only paired phones can connect, and repeated wrong keys get locked out. **UNPAIR ALL PHONES** issues a new key.
 - The first time, macOS or Windows may ask whether KEY may accept incoming network connections: allow it.
@@ -149,30 +141,26 @@ On the phone you get the live feed, your crew with usage left, a radar of the so
 
 | Action | How |
 | --- | --- |
-| Run a task | Type in the command box, press **Enter** (Shift+Enter for a new line) |
+| Run a task | Type in the composer, press **Enter** (Shift+Enter for a new line) · **/** focuses it |
 | Stop | **Esc** or **ABORT** |
-| Apply / discard a mission | **APPLY** / **DISCARD** in the MISSION BRANCH panel (or on your phone) |
-| Replay a mission | **⏪ REPLAY** · **Space** play/pause · drag the timeline · **Esc** back to live |
+| Apply / discard a mission | **APPLY** / **DISCARD** in the mission header (or on your phone) |
+| See what a step changed | Click a ◆ checkpoint on the timeline · **← All changes** goes back |
+| Roll back | Right-click a checkpoint → **Roll back to here** · **↺ UNDO ALL** for the whole mission |
+| Find a step in the transcript | Click its node on the timeline |
+| Replay a mission | **Replay…** dropdown · **Space** play/pause · drag the scrubber · **Esc** or **● LIVE** back to live |
 | Follow-up | Just type again — KEY remembers the conversation until you click **NEW SESSION** |
-| Rotate / zoom / pan | Drag / scroll / right-drag in the 3D view |
-| Inspect a node | Click it (or click an entry in the activity stream) |
-| Galaxy / system / bridge | The breadcrumb at the top · right-click the mothership to board · right-click on the bridge to leave |
-| Show all labels | **L** or **LABELS** |
-| Reset camera | **R** or **VIEW** |
-| Settings | **⌘ ,** / **Ctrl ,** or **CONFIG** |
+| Switch project | Click it in the left rail (not while a mission runs) |
+| Hide the sidebar | **☰** in the top bar |
+| Settings | **⌘ ,** / **Ctrl ,** or the **⚙** button |
 
-**Autonomy modes** (CONFIG):
+**Autonomy modes** (Settings):
 
 - **Ask before acting** (default) — approve each edit and command.
 - **Auto-accept edits** — edit files freely, still ask before commands.
 - **Plan only** — research and propose, change nothing.
 - **Full autonomy** — never asks. Only use it in folders you can afford to lose.
 
-**Models:** with an API key or Claude plan: Claude Opus 5.5 (default), Sonnet 5.5, Haiku 5.5 (fast and cheap), Fable 5.2. With DeepSeek: `deepseek-v4-pro` by default (type another name if DeepSeek renames its models). Locally: whatever your server has. The top bar always shows the active **ENGINE** and **MODEL**.
-
-## Your own 3D models
-
-Every object is built procedurally, but you can replace any of them with a Blender model: export a `.glb`, name it after its slot (`mothership`, `shuttle`, `bridge`, `seat-command`, `seat`, `hologram`, `sun`, `planet`), drop it into `src/renderer/public/models/` and rebuild. The size and orientation each slot expects is in [`src/renderer/public/models/README.md`](src/renderer/public/models/README.md).
+**Models:** with an API key or Claude plan: Claude Opus 5.5 (default), Sonnet 5.5, Haiku 5.5 (fast and cheap), Fable 5.2. With DeepSeek: `deepseek-v4-pro` by default (type another name if DeepSeek renames its models). Locally: whatever your server has. The crew list in the left rail shows which models are working.
 
 ## Develop
 
@@ -227,11 +215,14 @@ src/
   preload/     the safe `window.keyApi` bridge
   shared/      event types + tool→map classification (incl. shell commands),
                router.ts (smart routing: task types, model tiers, scoring)
-  renderer/    the HUD
-    scene/       Three.js: galaxy, solar system (planets, data belt, ships),
-                 bridge interior, warp transitions; models.ts loads Blender models
-    hud/         panels, modals, sound effects
-    demo.ts      scripted demo mission
+  renderer/    the workbench (plain TypeScript, no framework)
+    main.ts      wiring: events → timeline, transcript, diff, rail, mission header
+    hud/timeline-model.ts  pure model: HudEvents → lanes, nodes, links, checkpoints
+    hud/timeline.ts        the swimlane timeline (virtualized SVG), playhead for replay
+    hud/diffview.ts, diff-parse.ts  unified/split diff viewer
+    hud/missions.ts        mission settings (checkpoints, review, sync…)
+    hud/modals.ts, skills.ts, port.ts, phone.ts  settings, skills, porting, Phone Link
+    demo.ts      scripted demo mission (with fake checkpoints and diffs)
     remote.html  the phone remote (remote.ts / remote.css)
 ```
 

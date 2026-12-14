@@ -4,37 +4,31 @@ import '@fontsource/rajdhani/500.css';
 import '@fontsource/rajdhani/600.css';
 import '@fontsource/jetbrains-mono/400.css';
 import {
-  activeModel,
-  engineFor,
-  modelLabel,
   PROVIDERS,
   providerReady,
-  relPath,
   ROOT_AGENT,
   type HudEvent,
   type PermissionDecision,
+  type ProviderId,
   type ProviderInfo,
   type PublicSettings,
   type TodoItem,
   type ToolOp,
 } from '../shared/events';
 import { memberName, usageText, type CrewMode, type CrewStatus } from '../shared/crew';
+import type { MissionInfo, ReplayFrame, ReplaySummary } from '../shared/missions';
 import { getApi } from './api';
-import { DemoRunner } from './demo';
+import { DEMO_DIFFS, DemoRunner, demoDiffUpTo, demoSha } from './demo';
 import { esc, fmtDuration, fmtTokens, inputSummary, md, plain } from './hud/format';
 import { modalOpen, openSettings, PermissionPrompter } from './hud/modals';
 import { Sfx } from './hud/sfx';
-import { OP_COLORS, type Body } from './scene/system';
-import { Universe } from './scene/universe';
-import { PROVIDER_COLORS } from './scene/procedural';
-import { loadModels } from './scene/models';
-import { renderStation, type StationCtx } from './hud/station';
 import { openPhoneLink } from './hud/phone';
 import { openSkills } from './hud/skills';
 import { openPort, toolList } from './hud/port';
-import type { SeatRef } from './scene/bridge';
-import { ReplayBar, renderMissionPanel, renderShipSystems, renderTrackRecord } from './hud/missions';
-import type { MissionInfo } from '../shared/missions';
+import { renderMissionSettings } from './hud/missions';
+import { TimelineModel, type TlNode } from './hud/timeline-model';
+import { TimelineView } from './hud/timeline';
+import { DiffView } from './hud/diffview';
 
 // ------------------------------------------------------------------ setup
 
@@ -42,32 +36,40 @@ const api = getApi();
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 document.body.classList.add(api.platform === 'darwin' ? 'mac' : api.platform === 'win32' ? 'win' : 'other');
 
-// Blender models (if any were dropped into /models) must be ready before the scene is built.
-const foundModels = await loadModels();
-if (foundModels.length) console.info('KEY: using Blender models for', foundModels.join(', '));
-const uni = new Universe($('stage'));
-const sys = uni.system;
 const sfx = new Sfx();
 const params = new URLSearchParams(location.search);
+
+const lsGet = (k: string): string | null => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+const lsSet = (k: string, v: string): void => {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* ignore */
+  }
+};
 
 let settings: PublicSettings | null = null;
 let mode: 'live' | 'demo' | 'replay' = 'live';
 let mission: MissionInfo | null = null;
 let running = false;
-let cwd = '';
 let taskStart = 0;
 let lastOutcome: 'done' | 'error' | null = null;
-let totals = { cost: 0, inTok: 0, outTok: 0, tools: 0 };
-const opCounts: Record<string, number> = {};
+let totals = { cost: 0, inTok: 0, outTok: 0 };
+let demoName = 'aurora';
 const agentNames = new Map<string, string>([[ROOT_AGENT, 'KEY']]);
 
+const model = new TimelineModel();
+const view = new TimelineView($('tl-host'), model);
+const diff = new DiffView($('diff-host'));
+
 interface ToolTrack {
-  name: string;
-  op: ToolOp;
-  node: Body;
-  agentId: string;
   el: HTMLDivElement;
-  input: Record<string, unknown>;
 }
 const tools = new Map<string, ToolTrack>();
 
@@ -81,6 +83,15 @@ function respond(id: string, d: PermissionDecision): void {
   if (mode === 'demo') demo.respond(id, d);
   else void api.respondPermission(id, d);
 }
+
+// ------------------------------------------------------------------ crew + spend
+
+let crewMembers: CrewStatus[] = [];
+let crewActive: string | null = null;
+let crewMode: CrewMode = 'single';
+let spendCurrency = 'USD';
+let spendKnown = false;
+let spendBalance: number | undefined;
 
 /** The crew member leading now (or who will lead next). */
 function leadStatus(): CrewStatus | undefined {
@@ -98,12 +109,6 @@ function providerInfo(): ProviderInfo {
   const p = leadStatus()?.member.provider ?? settings?.provider ?? 'anthropic';
   return PROVIDERS.find((x) => x.id === p) ?? PROVIDERS[0];
 }
-let crewMembers: CrewStatus[] = [];
-let crewActive: string | null = null;
-let crewMode: CrewMode = 'single';
-let spendCurrency = 'USD';
-let spendKnown = false;
-let spendBalance: number | undefined;
 function money(amount: number, currency: string, digits = 2): string {
   const sym = currency === 'USD' ? '$' : currency === 'CNY' ? '¥' : currency + ' ';
   return sym + amount.toFixed(amount > 0 && amount < 0.1 ? 4 : digits);
@@ -111,7 +116,37 @@ function money(amount: number, currency: string, digits = 2): string {
 function costText(usd: number, billing: ProviderInfo['billing'], digits = 2): string {
   if (billing === 'api') return '$' + usd.toFixed(digits);
   if (billing === 'metered') return money(usd, spendCurrency, digits);
-  return billing === 'plan' ? 'PLAN' : billing === 'free' ? 'FREE' : 'BILLED BY PROVIDER';
+  return billing === 'plan' ? 'plan' : billing === 'free' ? 'free' : 'billed by provider';
+}
+
+const PROVIDER_COLOR: Record<ProviderId, string> = {
+  anthropic: '#ff9b6b',
+  'claude-plan': '#ff9b6b',
+  openai: '#6dffb3',
+  chatgpt: '#6dffb3',
+  deepseek: '#7aa2ff',
+  local: '#b48cff',
+};
+const MUTED = '#7f95a3';
+const OP_COLOR: Record<ToolOp, string> = {
+  read: '#5fe9ff',
+  write: '#ffb547',
+  exec: '#6dffb3',
+  search: '#b48cff',
+  fetch: '#7aa2ff',
+  spawn: '#ff7ae0',
+  plan: '#9fb3c0',
+  other: '#9fb3c0',
+};
+const OP_ICON: Record<ToolOp, string> = { read: '◇', write: '◆', search: '⌕', exec: '▮', fetch: '◎', plan: '☰', spawn: '✦', other: '•' };
+
+function memberColor(name: string): string {
+  const m = crewMembers.find((c) => c.name === name);
+  return m ? PROVIDER_COLOR[m.member.provider] : MUTED;
+}
+/** Small coloured chip with a model's short name. */
+function chip(name: string): string {
+  return `<span class="mchip" style="--c:${memberColor(name)}" title="${esc(name)}">${esc(name.split(' · ')[0])}</span>`;
 }
 
 function shortPath(p: string, n = 44): string {
@@ -121,369 +156,202 @@ function setCwdText(p: string): void {
   $('cwd-text').textContent = shortPath(p);
   $('chip-folder').title = p + ' — click to change';
 }
-
-const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
-const opColor = (op: ToolOp | 'error') => hex(OP_COLORS[op]);
-const OP_ICON: Record<ToolOp, string> = { read: '◇', write: '◆', search: '⌕', exec: '▮', fetch: '◎', plan: '☰', spawn: '✦', other: '•' };
-const OP_LABEL: Record<ToolOp, string> = { read: 'READ', write: 'WRITE', search: 'SCAN', exec: 'EXEC', fetch: 'NET', plan: 'PLAN', spawn: 'AGENT', other: 'TOOL' };
-
-// ------------------------------------------------------------------ feed
-
-const feed = $('feed');
-let lastThinkEl: HTMLElement | null = null;
-
-function addFeed(el: HTMLElement): void {
-  const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
-  feed.appendChild(el);
-  while (feed.childElementCount > 700) feed.firstElementChild?.remove();
-  if (nearBottom) feed.scrollTop = feed.scrollHeight;
-  if (!el.classList.contains('think')) lastThinkEl = null;
+function activeProject() {
+  return settings?.projects.find((p) => p.id === settings?.activeProjectId) ?? null;
 }
 
-function feedEl(cls: string, html: string): HTMLDivElement {
+// ------------------------------------------------------------------ transcript
+
+const feed = $('feed');
+const MAX_ENTRIES = 700;
+
+function entry(cls: string, html: string, t = Date.now()): HTMLDivElement {
   const d = document.createElement('div');
   d.className = 'ev ' + cls;
+  d.dataset.t = String(t);
   d.innerHTML = html;
   return d;
 }
 
-function agentLabel(id: string): string {
-  return agentNames.get(id) ?? 'SUBAGENT';
+function addEntry(el: HTMLElement): void {
+  const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+  feed.appendChild(el);
+  while (feed.childElementCount > MAX_ENTRIES) feed.firstElementChild?.remove();
+  if (nearBottom && mode !== 'replay') feed.scrollTop = feed.scrollHeight;
 }
 
-// ------------------------------------------------------------------ status / telemetry
+/** A line the app itself says (not the crew). */
+function note(text: string, err = false): void {
+  addEntry(entry(err ? 'err' : 'note', esc(text)));
+}
+
+function agentLabel(id: string): string {
+  return agentNames.get(id) ?? 'Subagent';
+}
+function whoOf(e: { agentId?: string; who?: string }): string {
+  if (e.who) return e.who;
+  if (e.agentId && e.agentId !== ROOT_AGENT) return agentLabel(e.agentId);
+  return leadStatus()?.name ?? 'KEY';
+}
+
+let hlEl: HTMLElement | null = null;
+function clearHl(): void {
+  hlEl?.classList.remove('hl');
+  hlEl = null;
+}
+/** Scroll the transcript to the entry nearest at-or-after time t. */
+function jumpToEntry(t: number): void {
+  clearHl();
+  const els = Array.from(feed.children) as HTMLElement[];
+  const el = els.find((x) => Number(x.dataset.t) >= t) ?? els[els.length - 1];
+  if (!el) return;
+  el.classList.add('hl');
+  hlEl = el;
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function renderTodos(todos: TodoItem[]): void {
+  const done = todos.filter((t) => t.status === 'completed').length;
+  $('todos-wrap').hidden = todos.length === 0;
+  $('todo-count').textContent = todos.length ? `${done}/${todos.length}` : '';
+  $('todos').innerHTML = todos
+    .map((t) => `<li class="${t.status}"><span class="box"></span><span>${esc(t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content)}</span></li>`)
+    .join('');
+}
+
+// ------------------------------------------------------------------ top bar
 
 type UiState = 'idle' | 'running' | 'waiting' | 'error' | 'done';
-function setStatus(s: UiState, note?: string): void {
-  const chip = $('status-chip');
-  chip.className = 'status-chip ' + s;
-  $('status-text').textContent = note ?? { idle: 'STANDBY', running: 'ENGAGED', waiting: 'AWAITING AUTH', error: 'FAULT', done: 'MISSION COMPLETE' }[s];
-  sys.setLeadState(s === 'idle' ? 'idle' : s);
+let uiState: UiState = 'idle';
+const STATE_TEXT: Record<UiState, string> = { idle: 'IDLE', running: 'RUNNING', waiting: 'WAITING', error: 'ERROR', done: 'DONE' };
+
+function paintStatus(note?: string): void {
+  const chipEl = $('status-chip');
+  chipEl.className = 'status-chip ' + uiState;
+  let text = note ? note.toUpperCase().slice(0, 28) : STATE_TEXT[uiState];
+  if (!note && (uiState === 'running' || uiState === 'waiting')) text += ' · ' + fmtDuration(Date.now() - taskStart);
+  $('status-text').textContent = text;
+}
+
+function setStatus(s: UiState, text?: string): void {
+  uiState = s;
   const busy = s === 'running' || s === 'waiting';
-  uni.galaxy.setRunning(busy ? settings?.activeProjectId ?? null : null);
   if (busy && !running) taskStart = Date.now();
   const changed = running !== busy;
   running = busy;
+  paintStatus(text);
   $('btn-stop').hidden = !busy;
   $('btn-send').hidden = busy;
-  if (changed) renderMission();
+  if (changed) renderMissionHead();
+}
+setInterval(() => {
+  if (running) paintStatus();
+}, 1000);
+
+function projectName(): string {
+  return mode === 'demo' ? demoName : activeProject()?.name ?? '—';
+}
+function renderTop(): void {
+  $('proj-name').textContent = projectName();
+  $('proj-name').parentElement!.hidden = projectName() === '—';
+  const br = $('proj-branch');
+  const name = mission?.branch ?? '';
+  br.hidden = !name;
+  br.textContent = name ? '⎇ ' + name : '';
+  const m = mode === 'demo' ? crewMode : settings?.crewMode ?? crewMode;
+  document.querySelectorAll<HTMLButtonElement>('#mode-seg [data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+  $<HTMLInputElement>('failover').checked = settings?.failover ?? true;
 }
 
-function updateTelemetry(): void {
-  const st = sys.stats();
-  $('t-tools').textContent = String(totals.tools);
-  $('t-files').textContent = String(st.files);
-  $('t-written').textContent = String(st.written);
-  $('t-cmds').textContent = String(opCounts.exec ?? 0);
-  $('t-agents').textContent = String(opCounts.spawn ?? 0);
-  $('t-tokens').textContent = fmtTokens(totals.inTok + totals.outTok);
+function updateMeter(): void {
   const billing = mode === 'demo' ? 'api' : providerInfo().billing;
   const lead = leadStatus();
+  $('t-tokens').textContent = fmtTokens(totals.inTok + totals.outTok);
   const planLeft = billing === 'plan' ? lead?.usage.leftPct : undefined;
-  $('t-cost-k').textContent = billing === 'plan' ? 'PLAN LEFT' : billing === 'free' ? 'COST' : 'COST';
   $('t-cost').textContent =
     billing === 'plan'
       ? planLeft !== undefined
-        ? `${Math.round(planLeft)}%`
-        : '—'
+        ? `${Math.round(planLeft)}% left`
+        : 'plan'
       : billing === 'external' || (billing === 'metered' && !spendKnown)
         ? '—'
         : costText(totals.cost, billing);
-  $('t-cost').title =
+  $('meter').title =
     billing === 'plan'
       ? lead
         ? usageText(lead.member.provider, lead.usage)
         : ''
       : billing === 'external'
-      ? 'Usage is billed by the provider'
-      : billing === 'metered' && !spendKnown
-        ? 'Live cost unavailable (couldn’t read your DeepSeek balance)'
-      : billing === 'metered' && spendBalance !== undefined
-        ? `Live from your account balance (now ${money(spendBalance, spendCurrency)})`
-        : '';
-  const max = Math.max(1, ...Object.values(opCounts));
-  const ops: ToolOp[] = ['read', 'search', 'write', 'exec', 'fetch', 'spawn'];
-  $('op-bars').innerHTML = ops
-    .map(
-      (op) =>
-        `<div class="bar" style="--op:${opColor(op)}"><span>${OP_LABEL[op]}</span><div class="track"><div class="fill" style="width:${((opCounts[op] ?? 0) / max) * 100}%"></div></div><span class="n">${opCounts[op] ?? 0}</span></div>`,
-    )
-    .join('');
+        ? 'Usage is billed by the provider'
+        : billing === 'metered' && !spendKnown
+          ? 'Live cost unavailable (couldn’t read your DeepSeek balance)'
+          : billing === 'metered' && spendBalance !== undefined
+            ? `Live from your account balance (now ${money(spendBalance, spendCurrency)})`
+            : 'Tokens and spend this session';
 }
 
-setInterval(() => {
-  const d = new Date();
-  $('clock').textContent = d.toLocaleTimeString([], { hour12: false });
-  if (running) $('t-elapsed').textContent = fmtDuration(Date.now() - taskStart);
-}, 500);
+// ------------------------------------------------------------------ left rail
 
-function renderTodos(todos: TodoItem[]): void {
-  const done = todos.filter((t) => t.status === 'completed').length;
-  $('todo-count').textContent = todos.length ? `${done}/${todos.length}` : '';
-  $('todos').innerHTML = todos.length
-    ? todos
-        .map((t) => `<li class="${t.status}"><span class="box"></span><span>${esc(t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content)}</span></li>`)
-        .join('')
-    : '<li class="empty">Awaiting orders.</li>';
-}
-
-// ------------------------------------------------------------------ inspector
-
-const KIND_NAME: Record<string, string> = {
-  sun: 'PROJECT STAR',
-  planet: 'TOOL PLANET',
-  mothership: 'CREW MOTHERSHIP · RIGHT-CLICK TO BOARD',
-  ship: 'MINI SHIP',
-  dir: 'DIRECTORY',
-  file: 'FILE',
-  command: 'SHELL COMMAND',
-  web: 'NETWORK ENDPOINT',
-  mcp: 'MCP SERVER',
-  hub: 'SUBSYSTEM',
-  other: 'TOOL',
-};
-
-function renderInspector(n: Body | null): void {
-  $('btn-unlock').hidden = !n;
-  if (!n) {
-    $('inspector-body').innerHTML = '<div class="empty">Click any node in the map to inspect it.</div>';
-    return;
-  }
-  const counts = Object.entries(n.counts)
-    .map(([op, c]) => `<span style="--op:${opColor(op as ToolOp)}">${OP_LABEL[op as ToolOp] ?? op} ×${c}</span>`)
-    .join('');
-  const hist = n.history
-    .slice(0, 8)
-    .map((h) => {
-      const col = h.status === 'error' ? opColor('error') : opColor(h.op);
-      const st = h.status === 'running' ? '…' : h.status === 'error' ? '✕' : '✓';
-      const sum = h.summary ? `<br>${esc(h.summary.split('\n').slice(0, 3).join(' ⏎ ').slice(0, 180))}` : '';
-      const who = h.agent && n.kind !== 'ship' ? ` <span class="by">· ${esc(h.agent)}</span>` : '';
-      return `<li style="--op:${col}"><span class="tl">${st} ${esc(h.tool)}</span>${who} ${esc(h.detail.slice(0, 120))}${sum}</li>`;
+function renderProjects(): void {
+  const list = $('projects');
+  const ps = settings?.projects ?? [];
+  list.innerHTML = ps
+    .map((p) => {
+      const on = p.id === settings?.activeProjectId && mode !== 'demo';
+      const pending = on && !!mission && (mission.status === 'pending' || mission.status === 'rejected' || mission.status === 'conflict');
+      return `<li class="proj${on ? ' on' : ''}" data-id="${esc(p.id)}" title="${esc(p.cwd)}" tabindex="0"><span class="pn">${esc(p.name)}</span>${pending ? '<i class="pend" title="A finished mission is waiting to be applied"></i>' : ''}</li>`;
     })
     .join('');
-  $('inspector-body').innerHTML = `
-    <div class="insp-kind">${KIND_NAME[n.kind] ?? n.kind}${n.written ? ' · MODIFIED' : ''}${n.seen ? ' · DISCOVERED' : ''}</div>
-    <div class="insp-title">${esc(n.label)}</div>
-    <div class="insp-detail">${esc(n.detail)}</div>
-    ${counts ? `<div class="insp-counts">${counts}</div>` : ''}
-    ${hist ? `<ul class="insp-hist">${hist}</ul>` : '<div class="empty" style="padding:0">No direct activity yet.</div>'}`;
+  list.querySelectorAll<HTMLElement>('.proj').forEach((li) => {
+    const go = () => void switchProject(li.dataset.id!);
+    li.addEventListener('click', go);
+    li.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        go();
+      }
+    });
+  });
+  const empty = !!settings && ps.length === 0 && mode !== 'demo';
+  $('main').classList.toggle('is-empty', empty);
+  $('empty-card').hidden = !empty;
 }
-
-uni.onSelectBody = (n) => renderInspector(n);
-$('btn-unlock').addEventListener('click', () => {
-  sys.select(null);
-  renderInspector(null);
-});
-
-function refreshInspectorFor(n: Body): void {
-  if (sys.selected === n) renderInspector(n);
-}
-
-// ------------------------------------------------------------------ crew panel
 
 function renderCrew(): void {
-  $('crew-mode').textContent = crewMode === 'advisor' ? 'ADVISOR MODE' : crewMode === 'routed' ? '⚡ SMART ROUTING' : 'SINGLE + FAILOVER';
   const list = $('crew');
-  if (!crewMembers.length) {
-    list.innerHTML = '<li class="empty">No models yet — add some in CONFIG.</li>';
+  const shown = crewMembers.filter((c) => c.member.enabled);
+  if (!shown.length) {
+    list.innerHTML = '<li class="empty">No models yet — add some in settings.</li>';
     return;
   }
   const lead = leadStatus();
-  list.innerHTML = crewMembers
-    .filter((c) => c.member.enabled)
+  list.innerHTML = shown
     .map((c) => {
-      const u = c.usage;
-      const pct = u.leftPct;
-      const bar =
-        pct !== undefined
-          ? `<div class="cm-bar ${c.state === 'exhausted' ? 'out' : pct < 20 ? 'low' : ''}"><i style="width:${Math.max(2, pct)}%"></i></div>`
-          : '';
-      const text = c.ready ? usageText(c.member.provider, u) : 'not set up';
-      const role = c.role === 'advisor' && crewMode !== 'routed' ? (crewMode === 'advisor' ? 'ADVISOR' : 'LEAD') : '';
-      return `<li class="crew-m ${c.state}${c === lead && running ? ' lead' : ''}" title="${esc(c.member.skills)}">
-        <span class="dot"></span>
-        <div><div class="cm-name">${c.role === 'advisor' ? '<span class="star">★</span> ' : ''}${esc(c.name)}${role ? `<span class="cm-role">${role}</span>` : ''}</div>
-        <div class="cm-usage">${bar}${esc(text)}</div></div></li>`;
+      const state = c.state === 'working' ? 'working' : c.state === 'idle' ? 'idle' : 'out';
+      const text = c.ready ? usageText(c.member.provider, c.usage) : 'not set up';
+      const star = c.role === 'advisor' && crewMode !== 'routed' ? '<span class="star" title="Advisor">★</span>' : '';
+      return `<li class="crew-m ${state}${c === lead && running ? ' lead' : ''}" title="${esc(c.member.skills)}" tabindex="0">
+        <i class="cdot" style="--c:${PROVIDER_COLOR[c.member.provider]}"></i>
+        <div class="cm-main"><div class="cm-name">${star}${esc(c.name)}</div><div class="cm-usage">${esc(text)}</div></div>
+        <span class="cm-state">${state}</span></li>`;
     })
     .join('');
-  // The lead's mini ship wears its name and colour; the mothership shows who commands.
-  const name = (lead?.name ?? 'KEY').toUpperCase();
-  agentNames.set(ROOT_AGENT, name);
-  if (lead) sys.leadColor.setHex(PROVIDER_COLORS[lead.member.provider] ?? 0x5fe9ff);
-  const enabled = crewMembers.filter((c) => c.member.enabled).length;
-  sys.setCrewLabel(`CREW · ${enabled} ${crewMode === 'advisor' ? '· ADVISOR MODE' : crewMode === 'routed' ? '· SMART ROUTING' : ''}`.trim());
-  uni.bridge.setCrew(crewMembers, crewMode);
-  if (stationRef) showStation(stationRef);
-  if (lead && mode === 'live') {
-    $('meta-engine').textContent = PROVIDERS.find((p) => p.id === lead.member.provider)?.short ?? '';
-    $('meta-model').textContent = lead.name.split(' · ')[0];
-  }
+  list.querySelectorAll<HTMLElement>('.crew-m').forEach((li) => {
+    li.addEventListener('click', () => {
+      showSettings(false);
+      document.getElementById('f-crew')?.scrollIntoView({ block: 'start' });
+    });
+  });
+  renderTop();
 }
-
 $('btn-usage').addEventListener('click', () => {
   $('crew').insertAdjacentHTML('afterbegin', '<li class="empty">Re-checking usage…</li>');
   void api.refreshUsage();
 });
 
-// ------------------------------------------------------------------ galaxy · system · bridge
-
-function activeProject() {
-  return settings?.projects.find((p) => p.id === settings?.activeProjectId) ?? null;
-}
-
-function syncGalaxy(): void {
+function renderMissionSettingsPanel(): void {
   if (!settings) return;
-  uni.galaxy.setSystems(
-    settings.projects.map((p) => ({ id: p.id, name: p.name, detail: p.cwd, crew: p.crew.filter((m) => m.enabled).length, active: p.id === settings!.activeProjectId })),
-  );
-  const ap = activeProject();
-  if (ap) sys.setProject(ap.name, ap.cwd);
-  $('nav-system').textContent = ap ? ap.name.toUpperCase() : 'NO SYSTEM';
-  $('galaxy-empty').hidden = settings.projects.length > 0;
-  $('galaxy-count').textContent = settings.projects.length
-    ? `${settings.projects.length} STAR SYSTEM${settings.projects.length === 1 ? '' : 'S'}`
-    : 'EMPTY GALAXY';
-}
-
-uni.onViewChange = (v) => {
-  document.querySelectorAll<HTMLButtonElement>('#nav [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
-  if (v !== 'bridge') hideStation();
-  else renderSystems();
-  if (v !== 'system') replay.close();
-};
-
-uni.onEnterSystem = async (id) => {
-  if (!settings) return;
-  if (id !== settings.activeProjectId) {
-    if (running) {
-      addFeed(feedEl('err', 'Finish or stop the current mission before travelling to another star system.'));
-      return;
-    }
-    settings = await api.selectProject(id);
-    applySettings();
-    void loadMission();
-    resetMap();
-    feed.innerHTML = '';
-    addFeed(feedEl('think', `ENTERING ${esc(activeProject()?.name.toUpperCase() ?? 'SYSTEM')} · ${esc(activeProject()?.cwd ?? '')}`));
-  }
-  await uni.enterSystem(id);
-};
-
-async function addStarSystem(): Promise<void> {
-  if (running) return;
-  const next = await api.addProject();
-  if (!next) return;
-  settings = next;
-  applySettings();
-  void loadMission();
-  resetMap();
-  feed.innerHTML = '';
-  const ap = activeProject();
-  addFeed(feedEl('think', `NEW STAR SYSTEM · ${esc(ap?.name.toUpperCase() ?? '')} · ${esc(ap?.cwd ?? '')}`));
-  sfx.engage();
-  if (ap) await uni.enterSystem(ap.id);
-}
-
-// ---- port projects from Claude Code, Codex, Cursor, VS Code…
-function portProjects(): void {
-  if (running) {
-    addFeed(feedEl('err', 'Finish or stop the current mission before porting projects.'));
-    return;
-  }
-  openPort(api, (next) => {
-    if (!next) return;
-    const had = settings?.activeProjectId;
-    settings = next;
-    applySettings();
-    $('galaxy-port').hidden = true;
-    if (had !== next.activeProjectId) {
-      void loadMission();
-      resetMap();
-    }
-    addFeed(feedEl('think', `PORT COMPLETE · ${next.projects.length} STAR SYSTEM${next.projects.length === 1 ? '' : 'S'} IN THE GALAXY`));
-    sfx.engage();
-    void uni.toGalaxy(next.activeProjectId || null);
-  });
-}
-
-/** Empty galaxy on first run: offer the projects other tools already know about. */
-async function offerPort(): Promise<void> {
-  try {
-    const scan = await api.scanForeignProjects();
-    const n = scan.projects.filter((p) => !p.inKey).length;
-    if (!n || (settings?.projects.length ?? 0) > 0) return;
-    $('galaxy-port-text').innerHTML = `Found <strong>${n} project${n === 1 ? '' : 's'}</strong> you worked on with ${esc(toolList(scan))}.`;
-    $('galaxy-port').hidden = false;
-  } catch {
-    /* scanning is a nicety */
-  }
-}
-
-$('btn-port').addEventListener('click', portProjects);
-$('btn-port-2').addEventListener('click', portProjects);
-$('btn-skills').addEventListener('click', () => openSkills(api, (m) => addFeed(feedEl('think', esc(m.toUpperCase())))));
-$('btn-add-system').addEventListener('click', () => void addStarSystem());
-$('btn-add-system-2').addEventListener('click', () => void addStarSystem());
-document.querySelectorAll<HTMLButtonElement>('#nav [data-view]').forEach((b) =>
-  b.addEventListener('click', () => {
-    const v = b.dataset.view;
-    const id = settings?.activeProjectId ?? null;
-    if (v === 'galaxy') void uni.toGalaxy(id);
-    else if (v === 'system') {
-      if (!id && mode !== 'demo') return;
-      if (uni.view === 'bridge') void uni.exitBridge();
-      else if (uni.view === 'galaxy') void uni.enterSystem(id);
-    } else if (v === 'bridge') {
-      if (uni.view === 'galaxy' && id) void uni.enterSystem(id).then(() => uni.board());
-      else void uni.board();
-    }
-  }),
-);
-$('btn-exit-bridge').addEventListener('click', () => void uni.exitBridge());
-
-// ---- bridge stations: click a seat to edit what that model does
-let stationRef: SeatRef | null = null;
-
-function stationCtx(): StationCtx {
-  return {
-    settings: settings!,
-    members: crewMembers,
-    mode: crewMode,
-    save: async (patch) => {
-      if (mode === 'demo') {
-        addFeed(feedEl('think', 'DEMO CREW · CHANGES ARE NOT SAVED'));
-        return;
-      }
-      settings = await api.saveSettings(patch);
-      applySettings();
-    },
-    close: () => {
-      uni.bridge.selected = null;
-      hideStation();
-    },
-    track: (el, m) => void renderTrackRecord(el, api, settings!, m),
-  };
-}
-
-function showStation(ref: SeatRef): void {
-  if (!settings) return;
-  stationRef = ref;
-  $('station').hidden = false;
-  renderStation($('station'), ref, stationCtx());
-}
-
-function hideStation(): void {
-  stationRef = null;
-  $('station').hidden = true;
-}
-
-uni.onSeat = (ref) => (ref ? showStation(ref) : hideStation());
-
-// ---- SHIP SYSTEMS (bridge) and the MISSION BRANCH panel
-function renderSystems(): void {
-  if (!settings) return;
-  renderShipSystems($('systems'), {
+  renderMissionSettings($('mset'), {
     api,
     settings,
     save: async (patch) => {
@@ -491,74 +359,501 @@ function renderSystems(): void {
       settings = await api.saveSettings(patch);
       applySettings();
     },
-    note: (t) => addFeed(feedEl('think', esc(t.toUpperCase()))),
+    note: (t) => note(t),
   });
 }
 
-function renderMission(): void {
-  if (mode === 'replay') return;
-  renderMissionPanel($('mission'), mission, {
-    api,
-    running: () => running,
-    note: (t, err) => addFeed(feedEl(err ? 'err' : 'think', esc(err ? t : t.toUpperCase()))),
-  });
+// ---- projects
+async function resetWorkspace(): Promise<void> {
+  tools.clear();
+  agentNames.clear();
+  agentNames.set(ROOT_AGENT, 'KEY');
+  feed.innerHTML = '';
+  clearHl();
+  totals = { cost: 0, inTok: 0, outTok: 0 };
+  spendKnown = false;
+  lastOutcome = null;
+  renderTodos([]);
+  resetTimeline();
+  selectedCp = null;
+  $('diff-head').hidden = true;
+  mission = null;
+  renderMissionHead();
+  diff.show(null, 'All changes');
+  updateMeter();
+  renderTop();
 }
 
-async function loadMission(): Promise<void> {
-  mission = await api.getMission();
-  renderMission();
+function resetTimeline(): void {
+  model.reset();
+  // lane colours come from the crew; reset() forgot them
+  if (crewMembers.length) model.push({ kind: 'crew', members: crewMembers, activeId: crewActive, mode: crewMode });
+  view.selected = null;
+  view.setPlayhead(null);
+  view.follow = true;
+  updateTlEmpty();
 }
 
-// ---- mission replay: scrub back through a recorded mission on the map
-let sfxBefore = true;
-const replay = new ReplayBar($('replay'), api, {
-  reset: () => {
-    resetMap();
-    feed.innerHTML = '';
-  },
-  apply: (e) => handle(e),
-  running: () => running,
-  onMode: (on) => {
-    if (on) {
-      mode = 'replay';
-      sfxBefore = sfx.enabled;
-      sfx.enabled = false;
-      prompter.cancelAll();
+function updateTlEmpty(): void {
+  $('tl-empty').hidden = model.nodes.length > 0;
+}
+const prevChange = model.onChange;
+model.onChange = () => {
+  prevChange?.();
+  updateTlEmpty();
+};
+
+async function enterProject(next: PublicSettings, announce: string): Promise<void> {
+  settings = next;
+  await resetWorkspace();
+  applySettings();
+  note(announce);
+  await loadMission();
+  void refreshReplays();
+  refreshDiff(true);
+}
+
+async function switchProject(id: string): Promise<void> {
+  if (!settings || id === settings.activeProjectId && mode !== 'demo') return;
+  if (running) {
+    note('Finish or stop the current mission before switching projects.', true);
+    return;
+  }
+  if (mode === 'replay') exitReplay(true);
+  mode = 'live';
+  const next = await api.selectProject(id);
+  await enterProject(next, `Opened ${next.projects.find((p) => p.id === next.activeProjectId)?.name ?? 'project'} · ${next.cwd}`);
+}
+
+async function addProject(): Promise<void> {
+  if (running) return;
+  const next = await api.addProject();
+  if (!next) return;
+  if (mode === 'replay') exitReplay(true);
+  mode = 'live';
+  await enterProject(next, `Added ${next.projects.find((p) => p.id === next.activeProjectId)?.name ?? 'project'} · ${next.cwd}`);
+  sfx.engage();
+}
+
+function portProjects(): void {
+  if (running) {
+    note('Finish or stop the current mission before porting projects.', true);
+    return;
+  }
+  openPort(api, (next) => {
+    if (!next) return;
+    const had = settings?.activeProjectId;
+    if (had !== next.activeProjectId) {
+      void enterProject(next, `Port complete · ${next.projects.length} project${next.projects.length === 1 ? '' : 's'}`);
     } else {
-      mode = 'live';
-      sfx.enabled = sfxBefore;
-      setStatus('idle');
-      addFeed(feedEl('think', 'BACK TO LIVE'));
-      void loadMission();
+      settings = next;
+      applySettings();
+      note(`Port complete · ${next.projects.length} project${next.projects.length === 1 ? '' : 's'}`);
     }
-    document.body.classList.toggle('replaying', on);
-    $('chip-replay').classList.toggle('on', on);
-  },
-});
-$('chip-replay').addEventListener('click', async () => {
-  if (replay.active) return replay.close();
-  if (running) return addFeed(feedEl('think', 'REPLAY IS AVAILABLE WHEN THE CREW IS IDLE'));
-  if (mode === 'demo') return;
-  uni.show('system');
-  if (!(await replay.open())) addFeed(feedEl('think', 'NO RECORDED MISSIONS IN THIS STAR SYSTEM YET'));
-});
-
-function renderBridgeHeader(): void {
-  const m = settings?.crewMode ?? crewMode;
-  document.querySelectorAll<HTMLButtonElement>('#bridge-mode [data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
-  ($('bridge-failover') as HTMLInputElement).checked = settings?.failover ?? true;
+    $('empty-port').hidden = true;
+    sfx.engage();
+  });
 }
-document.querySelectorAll<HTMLButtonElement>('#bridge-mode [data-mode]').forEach((b) =>
+
+/** Empty workbench on first run: offer the projects other tools already know about. */
+async function offerPort(): Promise<void> {
+  try {
+    const scan = await api.scanForeignProjects();
+    const n = scan.projects.filter((p) => !p.inKey).length;
+    if (!n || (settings?.projects.length ?? 0) > 0) return;
+    $('empty-port-text').innerHTML = `Found <strong>${n} project${n === 1 ? '' : 's'}</strong> you worked on with ${esc(toolList(scan))}.`;
+    $('empty-port').hidden = false;
+  } catch {
+    /* scanning is a nicety */
+  }
+}
+
+$('btn-port').addEventListener('click', portProjects);
+$('btn-port-2').addEventListener('click', portProjects);
+$('btn-add-project').addEventListener('click', () => void addProject());
+$('btn-add-project-2').addEventListener('click', () => void addProject());
+$('btn-demo-2').addEventListener('click', startDemo);
+$('btn-skills').addEventListener('click', () => openSkills(api, (m) => note(m)));
+
+// rail collapse
+function setRail(open: boolean): void {
+  document.body.classList.toggle('rail-closed', !open);
+  lsSet('key.rail', open ? '1' : '0');
+}
+setRail(lsGet('key.rail') !== '0');
+$('btn-rail').addEventListener('click', () => setRail(document.body.classList.contains('rail-closed')));
+$('mset-wrap').addEventListener('toggle', () => lsSet('key.mset', ($('mset-wrap') as HTMLDetailsElement).open ? '1' : '0'));
+($('mset-wrap') as HTMLDetailsElement).open = lsGet('key.mset') === '1';
+
+// crew mode + failover (top bar)
+document.querySelectorAll<HTMLButtonElement>('#mode-seg [data-mode]').forEach((b) =>
   b.addEventListener('click', async () => {
     if (!settings || mode === 'demo') return;
     settings = await api.saveSettings({ crewMode: b.dataset.mode as CrewMode });
     applySettings();
   }),
 );
-$('bridge-failover').addEventListener('change', async (e) => {
+$('failover').addEventListener('change', async (e) => {
   if (!settings || mode === 'demo') return;
   settings = await api.saveSettings({ failover: (e.target as HTMLInputElement).checked });
   applySettings();
+});
+
+// ------------------------------------------------------------------ mission header
+
+const STATUS_TEXT: Record<MissionInfo['status'], string> = {
+  active: 'In progress',
+  pending: 'Ready to apply',
+  applied: 'Applied',
+  discarded: 'Discarded',
+  rejected: 'Review: changes requested',
+  conflict: 'Conflict',
+};
+
+$('mission-head').innerHTML = `
+  <div class="mh-info" id="mh-info"></div>
+  <div class="mh-actions">
+    <span id="mh-btns"></span>
+    <select id="replay-pick" class="rp-pick" aria-label="Replay a recorded mission" disabled><option value="">Replay…</option></select>
+  </div>`;
+
+function renderMissionHead(): void {
+  if (mode === 'replay') return;
+  const info = $('mh-info');
+  const btns = $('mh-btns');
+  const m = mission;
+  if (!m) {
+    const off = settings && !settings.mission.checkpoints;
+    if (mode === 'demo') {
+      info.innerHTML = '<span class="mh-title dim">Mission starting…</span>';
+      btns.innerHTML = '';
+      return;
+    }
+    info.innerHTML = `<span class="mh-title dim">No active mission</span><span class="mh-hint">${
+      off ? 'Git checkpoints are off — turn them on in Mission settings.' : 'Send a task to start one. Checkpoints need the folder to be a git repository.'
+    }</span><button class="btn small" data-act="init" title="Make this folder a git repository (with a first commit) so missions can checkpoint">INIT GIT</button>`;
+    btns.innerHTML = '';
+    return;
+  }
+  const open = m.status === 'active' || m.status === 'pending' || m.status === 'rejected' || m.status === 'conflict';
+  const n = m.checkpoints.length;
+  const rv = m.review;
+  info.innerHTML = `
+    <span class="mh-title" title="${esc(m.title)}">${esc(m.title || 'Mission')}</span>
+    <span class="mh-status mb-${m.status}">${STATUS_TEXT[m.status]}</span>
+    <span class="branch" title="${esc(m.worktree)}">⎇ ${esc(m.branch)}</span>
+    <span class="mh-n">${n} checkpoint${n === 1 ? '' : 's'}</span>
+    ${rv ? `<span class="mh-review ${rv.approved ? 'ok' : 'bad'}" title="${esc(rv.findings || '')}">${rv.approved ? '✓ approved' : '✕ changes requested'} · ${esc(rv.reviewer.split(' · ')[0])}${rv.rounds > 1 ? ` · ${rv.rounds} rounds` : ''}</span>` : ''}
+    ${m.message ? `<span class="mh-msg" title="${esc(m.message)}">${esc(m.message)}</span>` : ''}`;
+  const dis = running ? 'disabled' : '';
+  btns.innerHTML = open
+    ? `${n ? `<button class="btn small" data-act="undo" ${dis} title="Undo everything this mission did">↺ UNDO ALL</button>` : ''}
+       <button class="btn small danger" data-act="discard" ${dis}>DISCARD</button>
+       <button class="btn small primary" data-act="apply" ${dis}>${m.status === 'rejected' ? 'APPLY ANYWAY' : 'APPLY'}</button>`
+    : '';
+}
+
+$('mission-head').addEventListener('click', async (ev) => {
+  const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-act]');
+  if (!b || b.disabled) return;
+  if (mode === 'demo') return note('This is a demo mission — there is nothing to apply, discard or undo.');
+  switch (b.dataset.act) {
+    case 'init': {
+      b.disabled = true;
+      const r = await api.initGit();
+      b.disabled = false;
+      note(r.message, !r.ok);
+      void loadMission();
+      break;
+    }
+    case 'apply': {
+      const r = await api.applyMission();
+      note(r.message, !r.ok);
+      break;
+    }
+    case 'discard':
+      if (confirm('Throw this mission away? Your folder stays as it is.')) await api.discardMission();
+      break;
+    case 'undo':
+      void rollback('start');
+      break;
+  }
+});
+
+async function rollback(sha: string): Promise<void> {
+  if (running) return note('Stop the current mission before rolling back.', true);
+  if (mode === 'demo') return note('This is a demo mission — there is nothing to roll back.');
+  if (!confirm(sha === 'start' ? 'Undo everything this mission did?' : 'Undo every step after this checkpoint?')) return;
+  await api.rollbackMission(sha);
+}
+view.onRollback = (sha) => void rollback(sha);
+
+async function loadMission(): Promise<void> {
+  if (mode === 'demo') return;
+  mission = await api.getMission();
+  syncMission();
+}
+
+function syncMission(): void {
+  if (mission) model.setCheckpoints(mission.checkpoints);
+  renderMissionHead();
+  renderTop();
+  renderProjects();
+}
+
+// ------------------------------------------------------------------ diff pane
+
+let selectedCp: { sha: string; label: string; author: string } | null = null;
+let diffTimer = 0;
+let diffSeq = 0;
+
+function refreshDiff(now = false): void {
+  clearTimeout(diffTimer);
+  if (mode === 'replay' || selectedCp) return;
+  diffTimer = window.setTimeout(() => void doRefreshDiff(), now ? 0 : 1000);
+}
+async function doRefreshDiff(): Promise<void> {
+  if (mode === 'replay' || selectedCp) return;
+  const seq = ++diffSeq;
+  let r: { diff: string } | null = null;
+  if (mode === 'demo') r = mission?.checkpoints.length ? { diff: demoDiffUpTo(mission.checkpoints.length) } : null;
+  else {
+    try {
+      r = await api.missionDiff();
+    } catch {
+      r = null;
+    }
+  }
+  if (seq !== diffSeq || selectedCp) return;
+  diff.show(r, 'All changes');
+}
+
+async function showCheckpointDiff(cp: { sha: string; label: string; author: string }): Promise<void> {
+  const seq = ++diffSeq;
+  $('diff-head').hidden = false;
+  const title = `Checkpoint · ${cp.label} · ${cp.author}`;
+  let r: { diff: string } | null;
+  if (mode === 'demo') {
+    const i = DEMO_DIFFS.findIndex((_, k) => demoSha(k) === cp.sha);
+    r = i >= 0 ? { diff: DEMO_DIFFS[i].diff } : null;
+  } else {
+    try {
+      r = await api.checkpointDiff(cp.sha);
+    } catch {
+      r = null;
+    }
+  }
+  if (seq !== diffSeq || selectedCp?.sha !== cp.sha) return;
+  diff.show(r, title);
+}
+
+function backToAll(): void {
+  selectedCp = null;
+  $('diff-head').hidden = true;
+  view.selected = null;
+  view.render();
+  refreshDiff(true);
+}
+$('diff-back').addEventListener('click', backToAll);
+
+view.onSelect = (n: TlNode | null) => {
+  clearHl();
+  if (n && n.kind === 'checkpoint' && n.sha) {
+    const c = mission?.checkpoints.find((x) => x.sha === n.sha);
+    selectedCp = { sha: n.sha, label: c?.message ?? n.label, author: (c?.author ?? n.detail?.split(' · ').slice(1).join(' · ') ?? '').replace(/^KEY · /, '') };
+    void showCheckpointDiff(selectedCp);
+    return;
+  }
+  if (selectedCp) {
+    selectedCp = null;
+    $('diff-head').hidden = true;
+    refreshDiff(true);
+  }
+  if (n) jumpToEntry(n.t);
+};
+
+// ---- split pane
+const split = $('split');
+function setRatio(r: number): void {
+  r = Math.max(0.25, Math.min(0.78, r));
+  split.style.gridTemplateColumns = `minmax(0, ${r}fr) 7px minmax(0, ${1 - r}fr)`;
+  split.dataset.ratio = String(r);
+}
+{
+  const saved = Number(lsGet('key.split'));
+  setRatio(saved > 0 && saved < 1 ? saved : 0.58);
+  const div = $('divider');
+  div.tabIndex = 0;
+  div.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    div.setPointerCapture(ev.pointerId);
+    div.classList.add('drag');
+    const rect = split.getBoundingClientRect();
+    const move = (e: PointerEvent) => setRatio((e.clientX - rect.left) / rect.width);
+    const up = () => {
+      div.classList.remove('drag');
+      div.removeEventListener('pointermove', move);
+      div.removeEventListener('pointerup', up);
+      lsSet('key.split', split.dataset.ratio ?? '0.58');
+    };
+    div.addEventListener('pointermove', move);
+    div.addEventListener('pointerup', up);
+  });
+  div.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    ev.preventDefault();
+    setRatio(Number(split.dataset.ratio) + (ev.key === 'ArrowLeft' ? -0.03 : 0.03));
+    lsSet('key.split', split.dataset.ratio ?? '0.58');
+  });
+}
+
+// ------------------------------------------------------------------ replay (on the timeline)
+
+const rpBar = $('replay-bar');
+const rp = {
+  frames: [] as ReplayFrame[],
+  summary: null as ReplaySummary | null,
+  base: 0,
+  t: 0,
+  shown: 0,
+  playing: false,
+  speed: 4,
+  last: 0,
+  entries: [] as HTMLElement[],
+};
+let replays: ReplaySummary[] = [];
+let sfxBefore = true;
+
+const rpDuration = () => Math.max(1, rp.summary?.durationMs || rp.frames[rp.frames.length - 1]?.t || 1);
+const fmtClock = (ms: number) => {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+async function refreshReplays(): Promise<void> {
+  const pick = $<HTMLSelectElement>('replay-pick');
+  try {
+    replays = mode === 'demo' ? [] : await api.listReplays();
+  } catch {
+    replays = [];
+  }
+  pick.innerHTML =
+    '<option value="">Replay…</option>' +
+    replays
+      .map((r) => `<option value="${esc(r.id)}">${esc(new Date(r.startedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))} · ${esc(r.title.slice(0, 40))} · ${fmtDuration(r.durationMs)}${r.status === 'ok' ? '' : ` · ${esc(r.status)}`}</option>`)
+      .join('');
+  pick.disabled = replays.length === 0;
+  pick.title = replays.length ? 'Scrub back through a recorded mission on the timeline' : 'No recorded missions in this project yet';
+}
+$('replay-pick').addEventListener('change', (e) => {
+  const sel = e.target as HTMLSelectElement;
+  const id = sel.value;
+  sel.value = '';
+  if (id) void startReplay(id);
+});
+
+async function startReplay(id: string): Promise<void> {
+  if (running) return note('Replay is available when the crew is idle.', true);
+  const r = await api.loadReplay(id);
+  if (!r) return;
+  pauseReplay();
+  if (mode !== 'replay') {
+    sfxBefore = sfx.enabled;
+    sfx.enabled = false;
+    prompter.cancelAll();
+  }
+  mode = 'replay';
+  document.body.classList.add('replaying');
+  rpBar.hidden = false;
+  clearTimeout(diffTimer);
+  selectedCp = null;
+  $('diff-head').hidden = true;
+  // rebuild the timeline and transcript from the recording
+  tools.clear();
+  feed.innerHTML = '';
+  clearHl();
+  renderTodos([]);
+  resetTimeline();
+  rp.summary = r.summary;
+  rp.frames = r.frames;
+  rp.base = r.summary.startedAt;
+  for (const f of r.frames) handle(f.e, rp.base + f.t);
+  rp.entries = Array.from(feed.children) as HTMLElement[];
+  rp.shown = rp.entries.length;
+  $('rp-title').textContent = r.summary.title;
+  $('mh-info').innerHTML = `<span class="mh-title">Replay</span><span class="mh-status mb-active">${esc(r.summary.title.slice(0, 80))}</span><span class="mh-n">${new Date(r.summary.startedAt).toLocaleString()}</span>`;
+  $('mh-btns').innerHTML = '';
+  diff.show(null, 'Replay');
+  rp.t = rpDuration();
+  seekReplay(0);
+  playReplay();
+}
+
+function seekReplay(t: number): void {
+  t = Math.max(0, Math.min(rpDuration(), t));
+  rp.t = t;
+  const at = rp.base + t;
+  view.setPlayhead(at);
+  // dim what hasn't happened yet in the transcript
+  const els = rp.entries;
+  let n = rp.shown;
+  while (n > 0 && Number(els[n - 1].dataset.t) > at) els[--n].classList.add('future');
+  while (n < els.length && Number(els[n].dataset.t) <= at) els[n++].classList.remove('future');
+  rp.shown = n;
+  if (rp.playing && n > 0) els[n - 1].scrollIntoView({ block: 'nearest' });
+  rpBar.querySelector<HTMLInputElement>('.rp-slider')!.value = String(Math.round((t / rpDuration()) * 1000));
+  rpBar.querySelector('.rp-time')!.textContent = `${fmtClock(t)} / ${fmtClock(rpDuration())}`;
+}
+
+function playReplay(): void {
+  if (!rp.frames.length) return;
+  if (rp.t >= rpDuration()) seekReplay(0);
+  rp.playing = true;
+  rp.last = performance.now();
+  rpBar.querySelector('[data-act="play"]')!.textContent = '❚❚';
+  const tick = (now: number) => {
+    if (!rp.playing || mode !== 'replay') return;
+    seekReplay(rp.t + (now - rp.last) * rp.speed);
+    rp.last = now;
+    if (rp.t >= rpDuration()) return pauseReplay();
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+function pauseReplay(): void {
+  rp.playing = false;
+  const b = rpBar.querySelector('[data-act="play"]');
+  if (b) b.textContent = '▶';
+}
+
+function exitReplay(silent = false): void {
+  if (mode !== 'replay') return;
+  pauseReplay();
+  mode = 'live';
+  sfx.enabled = sfxBefore;
+  document.body.classList.remove('replaying');
+  rpBar.hidden = true;
+  rp.frames = [];
+  rp.entries = [];
+  feed.innerHTML = '';
+  renderTodos([]);
+  resetTimeline();
+  setStatus('idle');
+  if (!silent) note('Back to live.');
+  void loadMission().then(() => refreshDiff(true));
+}
+
+rpBar.querySelector('[data-act="play"]')!.addEventListener('click', () => (rp.playing ? pauseReplay() : playReplay()));
+rpBar.querySelector('[data-act="live"]')!.addEventListener('click', () => exitReplay());
+rpBar.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) =>
+  b.addEventListener('click', () => {
+    rp.speed = Number(b.dataset.speed);
+    rpBar.querySelectorAll('[data-speed]').forEach((x) => x.classList.toggle('on', x === b));
+  }),
+);
+rpBar.querySelector<HTMLInputElement>('.rp-slider')!.addEventListener('input', (e) => {
+  pauseReplay();
+  seekReplay((Number((e.target as HTMLInputElement).value) / 1000) * rpDuration());
 });
 
 // ------------------------------------------------------------------ voice
@@ -578,133 +873,66 @@ function speak(text: string): void {
 
 // ------------------------------------------------------------------ event handling
 
-function looksLikePath(s: string): boolean {
-  return s.length > 1 && s.length < 260 && !/\s{2,}/.test(s) && /[\\/]|\.[a-z0-9]{1,6}$/i.test(s) && !/^(Found|No files|Error)/i.test(s);
-}
+/** Events that only make sense live, not while scrubbing a recording. */
+const LIVE_ONLY = new Set<HudEvent['kind']>(['session', 'status', 'permission_request', 'permission_cancelled', 'crew', 'remote', 'project', 'update', 'login_url', 'mission', 'spend']);
 
-function discoverFiles(summary: string): void {
-  let added = 0;
-  for (const raw of summary.split('\n')) {
-    if (added >= 80) break;
-    let line = raw.trim();
-    if (!line) continue;
-    // grep "path:line:content" → path (keep Windows drive letters)
-    const m = line.match(/^([a-zA-Z]:)?[^:]+/);
-    if (m && line.includes(':')) line = m[0];
-    if (!looksLikePath(line)) continue;
-    const rel = relPath(line, cwd);
-    if (rel.startsWith('~ext/') || rel === '.') continue;
-    sys.addSeenFile(rel);
-    added++;
-  }
-}
-
-function handle(e: HudEvent): void {
+function handle(e: HudEvent, t = Date.now()): void {
+  const replaying = mode === 'replay';
+  model.push(e, t); // the timeline builds itself from the same stream (ignores kinds it has no node for)
+  if (replaying && LIVE_ONLY.has(e.kind)) return;
   switch (e.kind) {
     case 'session': {
-      cwd = e.cwd;
-      $('meta-model').textContent = modelLabel(e.model);
-      $('meta-mode').textContent = e.permissionMode;
-      const name = e.cwd.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? 'project';
-      sys.setProject(name, e.cwd);
+      if (mode === 'demo') demoName = e.cwd.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? 'project';
       setCwdText(e.cwd);
+      renderTop();
       return;
     }
     case 'status':
       if (e.state === 'running' && !running) lastOutcome = null;
-      if (e.state === 'idle') setStatus(lastOutcome ?? 'idle', e.note?.toUpperCase());
+      if (e.state === 'idle') setStatus(lastOutcome ?? 'idle', e.note);
       else setStatus(e.state);
       if (e.state !== 'waiting' && e.state !== 'running') prompter.cancelAll();
       return;
-    case 'thinking': {
-      sys.thinking(e.agentId);
-      if (!lastThinkEl) {
-        const el = feedEl('think', `${esc(agentLabel(e.agentId))} · ANALYZING`);
-        addFeed(el);
-        lastThinkEl = el;
-      }
+    case 'thinking':
       return;
-    }
     case 'text': {
+      const who = whoOf(e);
       const sub = e.agentId !== ROOT_AGENT;
-      addFeed(feedEl('say' + (sub ? ' sub' : ''), `<div class="who">${esc(agentLabel(e.agentId))}</div><div class="txt">${md(e.text)}</div>`));
-      sys.thinking(e.agentId);
+      addEntry(entry('say' + (sub ? ' sub' : ''), `<div class="who">${chip(who)}</div><div class="txt">${md(e.text)}</div>`, t));
       return;
     }
     case 'tool_start': {
-      totals.tools++;
-      opCounts[e.op] = (opCounts[e.op] ?? 0) + 1;
       const sub = e.agentId !== ROOT_AGENT;
-      const color = OP_COLORS[e.op];
       const summary = inputSummary(e.name, e.input) || e.target.detail || e.target.label;
-      const el = feedEl(
+      const el = entry(
         'tool' + (sub ? ' sub' : ''),
-        `<span class="ico">${OP_ICON[e.op]}</span><span class="name">${esc(e.name.replace(/^mcp__/, '').toUpperCase())}</span><span class="tgt" title="${esc(summary)}">${esc(
+        `<div class="trow">${chip(whoOf(e))}<span class="ico">${OP_ICON[e.op]}</span><span class="name">${esc(e.name.replace(/^mcp__/, ''))}</span><span class="tgt" title="${esc(summary)}">${esc(
           e.target.kind === 'file' && e.name !== 'Bash' ? e.target.key : summary,
-        )}</span><span class="st run"></span>${sub ? `<span class="agent-tag">↳ ${esc(agentLabel(e.agentId))}</span>` : ''}<div class="details"><pre>${esc(
-          JSON.stringify(e.input, null, 2).slice(0, 3000),
-        )}</pre></div>`,
+        )}</span><span class="st run"></span></div><div class="details"><pre>${esc(JSON.stringify(e.input, null, 2).slice(0, 3000))}</pre></div>`,
+        t,
       );
-      el.style.setProperty('--op', hex(color));
-      addFeed(el);
-
-      void color;
-      let node: Body;
-      if (e.op === 'spawn') {
-        node = sys.mothership; // the worker's ship launches with agent_spawn
-        sys.kickMother(0.8);
-      } else {
-        // the agent's mini ship flies to the tool's planet (and beams to the file)
-        node = sys.toolStart(e.id, e.agentId, agentLabel(e.agentId).split(' · ')[0], e.name, e.op, e.target, summary, () => {
-          sfx.write();
-          updateTelemetry();
-        });
-        refreshInspectorFor(node);
-      }
-      sfx.tick();
-      el.addEventListener('click', () => {
-        el.classList.toggle('open');
-        sys.select(node);
-        uni.focus(node);
-        renderInspector(node);
-      });
-      tools.set(e.id, { name: e.name, op: e.op, node, agentId: e.agentId, el, input: e.input });
-      updateTelemetry();
+      el.style.setProperty('--op', OP_COLOR[e.op]);
+      el.addEventListener('click', () => el.classList.toggle('open'));
+      addEntry(el);
+      if (!replaying) sfx.tick();
+      tools.set(e.id, { el });
       return;
     }
     case 'tool_end': {
-      const t = tools.get(e.id);
-      if (!t) return;
+      const tr = tools.get(e.id);
+      if (!tr) return;
       tools.delete(e.id);
-      const st = t.el.querySelector('.st')!;
+      const st = tr.el.querySelector('.st')!;
       st.className = 'st ' + (e.isError ? 'err' : 'ok');
       st.textContent = e.isError ? '✕' : '✓';
-      if (e.summary) t.el.querySelector('.details')!.insertAdjacentHTML('beforeend', `<pre>${esc(e.summary.slice(0, 3000))}</pre>`);
-      if (t.op === 'spawn') {
-        sys.agentDone(e.id, e.isError); // the worker's ship flies home
-      } else {
-        sys.toolEnd(e.id, e.isError, e.summary);
-        if (e.isError) sfx.error();
-      }
-      const cmd = typeof t.input.command === 'string' ? t.input.command.trim() : '';
-      const shellSearch = t.name === 'Bash' && t.op === 'search' && !/^(ls|tree|du)\b/.test(cmd);
-      if (!e.isError && (t.name === 'Glob' || t.name === 'Grep' || t.name === 'LS' || shellSearch)) discoverFiles(e.summary);
-      refreshInspectorFor(t.node);
-      updateTelemetry();
+      if (e.summary) tr.el.querySelector('.details')!.insertAdjacentHTML('beforeend', `<pre>${esc(e.summary.slice(0, 3000))}</pre>`);
+      if (e.isError && !replaying) sfx.error();
+      if (!replaying) refreshDiff();
       return;
     }
     case 'agent_spawn': {
-      const label = e.subagentType === 'CREW' ? e.description : (e.subagentType ? e.subagentType + ' · ' : '') + e.description;
-      agentNames.set(e.id, label.toUpperCase().slice(0, e.subagentType === 'CREW' ? 48 : 34));
-      // crew workers fly in their provider's colour; built-in subagents in violet
-      const member = e.subagentType === 'CREW' ? crewMembers.find((c) => e.description.startsWith(c.name)) : undefined;
-      const color = member ? PROVIDER_COLORS[member.member.provider] ?? 0xb48cff : OP_COLORS.spawn;
-      // ship labels stay short: just the model (the full task is in the feed and inspector)
-      sys.spawnAgent(e.id, e.parentId, (member ? member.name.split(' · ')[0] : agentNames.get(e.id)!).toUpperCase().slice(0, 28), color);
-      const ship = sys.bodies.get('ship:' + e.id);
-      const t = tools.get(e.id);
-      if (t && ship) t.node = ship;
-      updateTelemetry();
+      const label = e.subagentType === 'CREW' || e.subagentType === 'REVIEW' ? e.description : (e.subagentType ? e.subagentType + ' · ' : '') + e.description;
+      agentNames.set(e.id, label.slice(0, 48));
       return;
     }
     case 'todos':
@@ -712,32 +940,38 @@ function handle(e: HudEvent): void {
       return;
     case 'result': {
       const billing = mode === 'demo' ? 'api' : providerInfo().billing;
-      if (billing === 'api') totals.cost += e.costUsd;
+      if (!replaying) {
+        if (billing === 'api') totals.cost += e.costUsd;
+        totals.inTok += e.inputTokens;
+        totals.outTok += e.outputTokens;
+      }
       const shown = billing === 'metered' && spendKnown ? ' · ' + costText(totals.cost, billing, 3) + ' so far' : '';
-      totals.inTok += e.inputTokens;
-      totals.outTok += e.outputTokens;
-      addFeed(
-        feedEl(
+      addEntry(
+        entry(
           'report' + (e.success ? '' : ' fail'),
-          `<div class="who">${e.success ? 'MISSION REPORT' : 'MISSION FAILED'}</div><div class="stats">${fmtDuration(e.durationMs)} · ${e.turns} turns · ${fmtTokens(
+          `<div class="who">${e.success ? 'Mission report' : 'Mission failed'}</div><div class="stats">${fmtDuration(e.durationMs)} · ${e.turns} turns · ${fmtTokens(
             e.inputTokens + e.outputTokens,
           )} tokens${billing === 'api' ? ' · ' + costText(e.costUsd, billing, 3) : billing === 'external' ? '' : billing === 'metered' ? shown : ' · ' + costText(0, billing)}</div>`,
+          t,
         ),
       );
+      if (replaying) return;
       if (e.success) {
         sfx.done();
         speak(e.text);
       } else {
         sfx.error();
-        if (e.text) addFeed(feedEl('err', esc(e.text)));
+        if (e.text) addEntry(entry('err', esc(e.text), t));
       }
       lastOutcome = e.success ? 'done' : 'error';
-      updateTelemetry();
+      updateMeter();
+      void refreshReplays();
+      refreshDiff();
       return;
     }
     case 'error':
-      addFeed(feedEl('err', esc(e.message)));
-      sfx.error();
+      addEntry(entry('err', esc(e.message), t));
+      if (!replaying) sfx.error();
       return;
     case 'permission_request':
       prompter.push(e);
@@ -749,21 +983,19 @@ function handle(e: HudEvent): void {
       crewMembers = e.members;
       crewActive = e.activeId;
       crewMode = e.mode;
+      const lead = leadStatus();
+      agentNames.set(ROOT_AGENT, lead?.name.split(' · ')[0] ?? 'KEY');
       renderCrew();
-      updateTelemetry();
+      updateMeter();
       return;
     }
-    case 'handoff': {
-      addFeed(feedEl('handoff', `<div class="who">HANDOFF</div>${esc(e.from)} is ${esc(e.reason)} → <strong>${esc(e.to)}</strong> takes over with the full mission context.`));
-      sys.shock(sys.worldPos(sys.mothership), 0xffb547, 7);
-      sys.flashBody(sys.mothership, 0xffb547);
-      sys.kickMother(1.4);
-      sfx.alert();
+    case 'handoff':
+      addEntry(entry('handoff', `<div class="who">Handoff</div>${esc(e.from)} is ${esc(e.reason)} → <strong>${esc(e.to)}</strong> takes over with the full mission context.`, t));
+      if (!replaying) sfx.alert();
       return;
-    }
     case 'operator':
-      addFeed(feedEl('user', `<div class="who">OPERATOR${e.source === 'phone' ? ' · 📱 PHONE' : ''}</div>${esc(e.text)}`));
-      if (e.source === 'phone') sfx.engage();
+      addEntry(entry('user', `<div class="who"><span class="mchip you">YOU</span>${e.source === 'phone' ? '<span class="via">via phone</span>' : ''}</div><div class="txt">${esc(e.text)}</div>`, t));
+      if (e.source === 'phone' && !replaying) sfx.engage();
       return;
     case 'remote':
       phoneClients = e.clients;
@@ -771,17 +1003,13 @@ function handle(e: HudEvent): void {
       return;
     case 'project':
       void (async () => {
-        replay.close();
-        settings = await api.getSettings();
-        applySettings();
-        void loadMission();
-        resetMap();
-        feed.innerHTML = '';
-        addFeed(feedEl('think', `📱 SWITCHED TO ${esc(activeProject()?.name.toUpperCase() ?? '')} FROM THE PHONE`));
+        if (mode === 'replay') exitReplay(true);
+        const next = await api.getSettings();
+        await enterProject(next, `Switched to ${next.projects.find((p) => p.id === next.activeProjectId)?.name ?? 'project'} from the phone`);
       })();
       return;
     case 'notice':
-      addFeed(feedEl('think', esc(e.message.toUpperCase().slice(0, 140))));
+      addEntry(entry('note', esc(e.message.slice(0, 200)), t));
       return;
     case 'login_url': {
       const line = document.getElementById('f-gpt-status');
@@ -794,45 +1022,50 @@ function handle(e: HudEvent): void {
       b.textContent = `UPDATE · v${e.version}`;
       b.title = `KEY ${e.version} is out — open the download page`;
       b.hidden = false;
-      addFeed(feedEl('think', `KEY ${esc(e.version)} IS AVAILABLE · CLICK UPDATE IN THE TOP BAR`));
+      note(`KEY ${e.version} is available — click UPDATE in the top bar.`);
       return;
     }
     case 'mission':
-      if (mode === 'replay' || e.projectId !== settings?.activeProjectId) return;
+      if (mode === 'replay') {
+        if (e.projectId === settings?.activeProjectId) mission = e.mission;
+        return;
+      }
+      if (mode !== 'demo' && e.projectId !== settings?.activeProjectId) return;
       mission = e.mission;
-      renderMission();
+      syncMission();
+      refreshDiff();
       return;
     case 'review': {
       if (e.stage === 'start') {
-        addFeed(feedEl('handoff', `<div class="who">CROSS REVIEW${e.round > 1 ? ` · ROUND ${e.round}` : ''}</div><strong>${esc(e.reviewer)}</strong> reviews ${esc(e.author)}’s changes before anything is applied.`));
-        sys.flashBody(sys.mothership, 0xb48cff);
+        addEntry(entry('handoff', `<div class="who">Cross review${e.round > 1 ? ` · round ${e.round}` : ''}</div><strong>${esc(e.reviewer)}</strong> reviews ${esc(e.author)}’s changes before anything is applied.`, t));
       } else {
         const ok = e.approved === true;
-        addFeed(
-          feedEl(
+        addEntry(
+          entry(
             ok ? 'review ok' : 'review bad',
-            `<div class="who">${ok ? '✓ REVIEW APPROVED' : e.approved === false ? '✕ CHANGES REQUESTED' : 'REVIEW'}</div><div class="txt">${md((e.findings ?? '').slice(0, 2500) || (ok ? 'No problems found.' : ''))}</div>`,
+            `<div class="who">${ok ? '✓ Review approved' : e.approved === false ? '✕ Changes requested' : 'Review'} <span class="by">· ${esc(e.reviewer)}</span></div><div class="txt">${md((e.findings ?? '').slice(0, 2500) || (ok ? 'No problems found.' : ''))}</div>`,
+            t,
           ),
         );
-        if (!ok) sfx.alert();
+        if (!ok && !replaying) sfx.alert();
       }
       return;
     }
     case 'routed':
-      addFeed(feedEl('handoff', `<div class="who">⚡ ROUTED · ${esc(e.category.toUpperCase())}</div><strong>${esc(e.member)}</strong> — ${esc(e.reason)}`));
+      addEntry(entry('handoff', `<div class="who">⚡ Routed · ${esc(e.category)}</div><strong>${esc(e.member)}</strong> — ${esc(e.reason)}`, t));
       return;
     case 'spend':
       totals.cost = e.amount;
       spendKnown = true;
       spendCurrency = e.currency;
       spendBalance = e.balance;
-      updateTelemetry();
+      updateMeter();
       return;
   }
 }
 
 api.onEvent((e) => {
-  if (mode === 'replay' && (e.kind === 'operator' || e.kind === 'permission_request' || (e.kind === 'status' && e.state === 'running'))) replay.close();
+  if (mode === 'replay' && (e.kind === 'operator' || e.kind === 'permission_request' || (e.kind === 'status' && e.state === 'running'))) exitReplay(true);
   if (mode === 'replay' && e.kind === 'mission' && e.projectId === settings?.activeProjectId) mission = e.mission;
   if (mode === 'live') handle(e);
 });
@@ -842,7 +1075,7 @@ api.onEvent((e) => {
 const promptEl = $<HTMLTextAreaElement>('prompt');
 function autosize(): void {
   promptEl.style.height = 'auto';
-  promptEl.style.height = Math.min(promptEl.scrollHeight, 160) + 'px';
+  promptEl.style.height = Math.min(promptEl.scrollHeight, 140) + 'px';
 }
 promptEl.addEventListener('input', autosize);
 
@@ -856,16 +1089,20 @@ function submit(): void {
   const text = promptEl.value.trim();
   if (!text || running) return;
   if (needsKey()) {
-    addFeed(feedEl('err', 'No crew member is set up yet. Open CONFIG, connect a provider and add a model to your crew.'));
+    note('No crew member is set up yet. Open settings, connect a provider and add a model to your crew.', true);
     showSettings(false);
     return;
   }
-  if (mode === 'demo') resetMap();
+  if (mode === 'replay') exitReplay(true);
+  if (mode === 'demo') {
+    mode = 'live';
+    void resetWorkspace().then(() => loadMission());
+  }
   mode = 'live';
   promptEl.value = '';
   autosize();
-  // the task appears in the feed when KEY echoes it back (so the phone sees it too)
-  if (api.platform === 'browser') addFeed(feedEl('user', `<div class="who">OPERATOR</div>${esc(text)}`));
+  // the task appears in the transcript when KEY echoes it back (so the phone sees it too)
+  if (api.platform === 'browser') handle({ kind: 'operator', text, source: 'desktop' });
   sfx.engage();
   setStatus('running');
   void api.runTask(text);
@@ -873,16 +1110,17 @@ function submit(): void {
 
 function startDemo(): void {
   if (running) return;
-  resetMap();
+  if (mode === 'replay') exitReplay(true);
   mode = 'demo';
-  if (uni.view !== 'system') uni.show('system');
-  sys.setProject('AURORA', '/Users/you/projects/aurora');
-  const text = 'Add a dark mode toggle to the settings page and make sure the tests pass.';
-  addFeed(feedEl('user', `<div class="who">OPERATOR · DEMO</div>${esc(text)}`));
-  sfx.engage();
-  // Afterwards, put the real crew back in the CREW panel.
-  void demo.run(text).then(() => {
-    if (api.platform !== 'browser') void api.refreshUsage();
+  demoName = 'aurora';
+  void resetWorkspace().then(() => {
+    renderProjects();
+    renderTop();
+    sfx.engage();
+    // Afterwards, put the real crew back in the CREW list.
+    void demo.run('Add a dark mode toggle to the settings page and make sure the tests pass.').then(() => {
+      if (api.platform !== 'browser') void api.refreshUsage();
+    });
   });
 }
 
@@ -891,22 +1129,7 @@ function stop(): void {
   prompter.cancelAll();
   if (mode === 'demo') demo.stop();
   else void api.stop();
-  addFeed(feedEl('err', 'Abort signal sent.'));
-}
-
-function resetMap(): void {
-  sys.reset();
-  tools.clear();
-  agentNames.clear();
-  agentNames.set(ROOT_AGENT, 'KEY');
-  if (crewMembers.length) renderCrew();
-  for (const k of Object.keys(opCounts)) delete opCounts[k];
-  totals = { cost: 0, inTok: 0, outTok: 0, tools: 0 };
-  spendKnown = false;
-  renderTodos([]);
-  renderInspector(null);
-  updateTelemetry();
-  $('t-elapsed').textContent = '00:00';
+  note('Abort signal sent.', true);
 }
 
 $('btn-send').addEventListener('click', submit);
@@ -915,11 +1138,12 @@ $('chip-demo').addEventListener('click', startDemo);
 $('chip-new').addEventListener('click', async () => {
   if (running) return;
   await api.newSession();
-  resetMap();
-  feed.innerHTML = '';
-  if (mode === 'demo') mode = 'live';
+  if (mode === 'replay') exitReplay(true);
+  mode = 'live';
+  await resetWorkspace();
   setStatus('idle');
-  addFeed(feedEl('think', 'NEW SESSION · MEMORY CLEARED'));
+  note('New session — memory cleared.');
+  void loadMission();
 });
 $('chip-folder').addEventListener('click', async () => {
   if (running) return;
@@ -927,29 +1151,20 @@ $('chip-folder').addEventListener('click', async () => {
   if (!p) return;
   settings = await api.saveSettings({ cwd: p });
   applySettings();
-  resetMap();
-  addFeed(feedEl('think', 'WORKING FOLDER · ' + esc(p)));
+  note('Working folder · ' + p);
+  void loadMission();
 });
 $('btn-clear').addEventListener('click', () => (feed.innerHTML = ''));
-$('btn-view').addEventListener('click', () => uni.resetView());
-$('btn-labels').addEventListener('click', () => {
-  sys.showAllLabels = !sys.showAllLabels;
-  $('btn-labels').classList.toggle('on', sys.showAllLabels);
-});
 $('btn-sound').addEventListener('click', () => {
   sfx.enabled = !sfx.enabled;
   $('btn-sound').classList.toggle('on', sfx.enabled);
-  try {
-    localStorage.setItem('key.sfx', sfx.enabled ? '1' : '0');
-  } catch {
-    /* ignore */
-  }
+  lsSet('key.sfx', sfx.enabled ? '1' : '0');
 });
 $('btn-voice').addEventListener('click', async () => {
   if (!settings) return;
   settings = await api.saveSettings({ voice: !settings.voice });
   applySettings();
-  if (settings.voice) speak('Voice systems online.');
+  if (settings.voice) speak('Voice online.');
 });
 $('btn-settings').addEventListener('click', () => showSettings(false));
 
@@ -983,20 +1198,18 @@ promptEl.addEventListener('keydown', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (modalOpen()) return;
-  const typing = document.activeElement === promptEl;
-  if (replay.active && !typing && e.key === ' ') {
+  const typing = ['TEXTAREA', 'INPUT', 'SELECT'].includes((document.activeElement as HTMLElement | null)?.tagName ?? '');
+  if (mode === 'replay' && !typing && e.key === ' ') {
     e.preventDefault();
-    replay.toggle();
+    if (rp.playing) pauseReplay();
+    else playReplay();
   } else if (e.key === 'Escape') {
-    if (replay.active) replay.close();
+    if (mode === 'replay') exitReplay();
     else stop();
-  }
-  else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+  } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
     e.preventDefault();
     showSettings(false);
-  } else if (!typing && e.key.toLowerCase() === 'l') $('btn-labels').click();
-  else if (!typing && e.key.toLowerCase() === 'r') uni.resetView();
-  else if (!typing && e.key === '/') {
+  } else if (!typing && e.key === '/') {
     e.preventDefault();
     promptEl.focus();
   }
@@ -1004,17 +1217,11 @@ document.addEventListener('keydown', (e) => {
 
 function applySettings(): void {
   if (!settings) return;
-  $('meta-engine').textContent = providerInfo().short;
-  $('meta-model').textContent = modelLabel(activeModel(settings)) || (engineFor(settings.provider) === 'codex' ? 'Codex default' : '—');
-  $('meta-mode').textContent = settings.permissionMode;
   setCwdText(settings.cwd);
   $('btn-voice').classList.toggle('on', settings.voice);
-  syncGalaxy();
-  renderBridgeHeader();
-  if (document.body.dataset.view === 'bridge') renderSystems();
+  if (mode === 'live') crewMode = settings.crewMode;
   // Without the desktop app there are no crew events: seat the crew from settings.
   if (api.platform === 'browser' && mode === 'live') {
-    crewMode = settings.crewMode;
     crewMembers = settings.crew.map((m) => ({
       member: m,
       name: memberName(settings!, m),
@@ -1025,7 +1232,11 @@ function applySettings(): void {
     }));
     renderCrew();
   }
-  cwd = settings.cwd;
+  renderProjects();
+  renderTop();
+  renderMissionHead();
+  renderMissionSettingsPanel();
+  updateMeter();
 }
 
 function showSettings(welcome: boolean): void {
@@ -1036,7 +1247,7 @@ function showSettings(welcome: boolean): void {
       const folderChanged = s.cwd !== settings?.cwd;
       settings = s;
       applySettings();
-      if (folderChanged) resetMap();
+      if (folderChanged) void loadMission();
     },
     onDemo: welcome || needsKey() ? startDemo : undefined,
   });
@@ -1045,43 +1256,24 @@ function showSettings(welcome: boolean): void {
 // ------------------------------------------------------------------ boot
 
 async function boot(): Promise<void> {
-  try {
-    sfx.enabled = localStorage.getItem('key.sfx') !== '0';
-  } catch {
-    /* ignore */
-  }
+  sfx.enabled = lsGet('key.sfx') !== '0';
   $('btn-sound').classList.toggle('on', sfx.enabled);
   settings = await api.getSettings();
   applySettings();
-  void loadMission();
+  await loadMission();
+  void refreshReplays();
   setStatus('idle');
-  updateTelemetry();
+  updateMeter();
+  updateTlEmpty();
 
-  const lines = $('boot-lines');
-  const steps = ['Holographic renderer', 'Agent engine link', 'Permission interlocks', 'Telemetry bus'];
   const fast = params.has('demo') || params.has('noboot');
-  for (const s of steps) {
-    const d = document.createElement('div');
-    d.innerHTML = `${s}<span class="ok">ONLINE</span>`;
-    lines.appendChild(d);
-    await new Promise((r) => setTimeout(r, fast ? 30 : 260));
-  }
-  await new Promise((r) => setTimeout(r, fast ? 50 : 350));
+  await new Promise((r) => setTimeout(r, fast ? 30 : 700));
   $('boot').classList.add('gone');
-  setTimeout(() => $('boot').remove(), 800);
+  setTimeout(() => $('boot').remove(), 600);
 
-  addFeed(feedEl('think', 'SYSTEMS ONLINE · AWAITING ORDERS'));
-  const hasSystems = (settings?.projects.length ?? 0) > 0;
-  if (params.has('galaxy')) uni.show('galaxy');
-  else if (params.has('bridge')) {
-    uni.show('system');
-    void uni.board();
-  } else uni.show(hasSystems || params.has('demo') ? 'system' : 'galaxy');
+  const hasProjects = (settings?.projects.length ?? 0) > 0;
   if (params.has('demo')) startDemo();
-  else if (!hasSystems) {
-    addFeed(feedEl('think', 'THE GALAXY IS EMPTY · ADD A STAR SYSTEM TO BEGIN'));
-    void offerPort();
-  }
+  else if (!hasProjects) void offerPort();
   else if (needsKey()) showSettings(true);
   else promptEl.focus();
 }
