@@ -3,3 +3,7 @@ dist/
 release/
 *.log
 .DS_Store
+apps/macos/.build/
+apps/macos/.swiftpm/
+apps/macos/dist/
+*.xcuserstate

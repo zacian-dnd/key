@@ -13,7 +13,7 @@ import {
 import { memberName, usageText, type CrewMode, type CrewStatus } from '../shared/crew';
 import type { MissionInfo, ReplayFrame, ReplaySummary } from '../shared/missions';
 import { getApi } from './api';
-import { DEMO_DIFFS, DemoRunner, demoDiffUpTo, demoSha } from './demo';
+import { DEMO_DIFFS, DemoRunner, demoDiffUpTo, demoSha } from '../shared/demo';
 import { esc, fmtDuration, fmtTokens, inputSummary, md, plain } from './hud/format';
 import { modalOpen, openSettings, PermissionPrompter } from './hud/modals';
 import { Sfx } from './hud/sfx';

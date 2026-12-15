@@ -6,6 +6,8 @@ KEY is a desktop app for **macOS and Windows** that puts several AI models to wo
 
 Type a task, hit **ENGAGE**, and watch it unfold in the workbench:
 
+> **New: a native Mac app (preview).** [`apps/macos`](apps/macos) is a SwiftUI and SceneKit version of KEY built to Apple's Human Interface Guidelines, running the same engine. See [its README](apps/macos/README.md) to build it.
+
 ![The KEY workbench: one lane per model, checkpoints, a checkpoint's diff and the transcript](docs/workbench.png)
 
 - **Projects** — the left rail lists your projects (**+ Add project**, **⇪ Port projects**). Each keeps its own crew and its own shared mission log; a dot marks a project with a finished mission waiting to be applied.
@@ -64,6 +66,7 @@ Get the latest installer from the **[Releases page](https://github.com/zacian-dn
 - `KEY-…-mac-x64.dmg` — Intel Macs
 - `KEY-…-windows-x64-setup.exe` — Windows 10/11
 - `KEY-…-linux-x64.AppImage` — Linux
+- `KEY-…-mac-arm64-native.zip` — **preview** of the native Mac app (Apple Silicon, macOS 14+); re-enter your API keys in Settings → Accounts
 
 KEY shows a green **UPDATE** button in the top bar when a newer release is out.
 

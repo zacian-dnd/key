@@ -1,4 +1,4 @@
-import { app, safeStorage } from 'electron';
+import { host } from './host';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -73,13 +73,13 @@ const DEFAULTS: Plain = {
 };
 
 function file(): string {
-  return path.join(app.getPath('userData'), 'settings.json');
+  return path.join(host().userData, 'settings.json');
 }
 
 function decrypt(b64: string | undefined): string {
-  if (!b64 || !safeStorage.isEncryptionAvailable()) return '';
+  if (!b64 || !host().encryptionAvailable()) return '';
   try {
-    return safeStorage.decryptString(Buffer.from(b64, 'base64'));
+    return host().decrypt(b64);
   } catch {
     return '';
   }
@@ -282,7 +282,7 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
     if ((SECRET_FIELDS as string[]).includes(k)) {
       const val = v as string;
       if (!val) continue;
-      if (safeStorage.isEncryptionAvailable()) secretsEnc[k as SecretField] = safeStorage.encryptString(val).toString('base64');
+      if (host().encryptionAvailable()) secretsEnc[k as SecretField] = host().encrypt(val);
       else secretsPlain[k as SecretField] = val;
     } else {
       (out as Record<string, unknown>)[k] = v;
