@@ -6,7 +6,7 @@ KEY is a desktop app for **macOS and Windows** that puts several AI models to wo
 
 Type a task, hit **ENGAGE**, and watch it unfold in the workbench:
 
-> **New: a native Mac app (preview).** [`apps/macos`](apps/macos) is a SwiftUI and SceneKit version of KEY built to Apple's Human Interface Guidelines, running the same engine. See [its README](apps/macos/README.md) to build it.
+> **New: a native Mac app (preview).** [`apps/macos`](apps/macos) is a minimal SwiftUI version of KEY built to Apple's Human Interface Guidelines, running the same engine. See [its README](apps/macos/README.md) to build it.
 
 ![The KEY workbench: one lane per model, checkpoints, a checkpoint's diff and the transcript](docs/workbench.png)
 

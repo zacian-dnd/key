@@ -12,7 +12,7 @@ private struct SheetHeader: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.title2.weight(.semibold))
+                Text(title).font(.headline)
                 if let subtitle { Text(subtitle).foregroundStyle(.secondary) }
             }
             Spacer()

@@ -68,6 +68,18 @@ public struct FeedItem: Identifiable, Sendable, Hashable {
     public let id: Int
     public var kind: Kind
     public var isWorker: Bool
+    /// The crew member who said or did it (messages and tool calls), for grouping.
+    public var author: String?
+    /// When it arrived.
+    public var time: Date
+
+    public init(id: Int, kind: Kind, isWorker: Bool, author: String? = nil, time: Date = Date()) {
+        self.id = id
+        self.kind = kind
+        self.isWorker = isWorker
+        self.author = author
+        self.time = time
+    }
 }
 
 // MARK: - The map
@@ -250,6 +262,8 @@ public struct MissionState: Sendable {
     public private(set) var lastNotice: String?
 
     private var nextFeedID = 0
+    /// The time of the event being applied, stamped on new feed items.
+    private var clock = Date()
     private var lastOutcome: RunStatus?
     private var tools: [String: ToolRow] = [:]
     private var feedIndex: [String: Int] = [:]
@@ -276,6 +290,12 @@ public struct MissionState: Sendable {
     public func agentName(_ id: String) -> String {
         if id == rootAgent { return lead.map { shortName($0.name) } ?? "KEY" }
         return agentNames[id] ?? "Subagent"
+    }
+
+    /// The engine's name for who acted (`who`), else the agent's.
+    private func displayName(_ who: String?, _ agentId: String) -> String {
+        if let who, !who.isEmpty { return shortName(who) }
+        return agentName(agentId)
     }
 
     /// "Claude Opus 5.5 · Claude plan" → "Claude Opus 5.5"
@@ -325,13 +345,15 @@ public struct MissionState: Sendable {
     public mutating func clearNotice() { lastNotice = nil }
 
     /// A note from the app itself (folder changed, demo crew not saved…).
-    public mutating func note(_ text: String) {
+    public mutating func note(_ text: String, now: Date = Date()) {
+        clock = now
         append(.notice(text), worker: false)
     }
 
     // MARK: Events
 
     public mutating func apply(_ e: HudEvent, now: Date = Date()) {
+        clock = now
         switch e {
         case let .session(_, model, cwd, permissionMode, _):
             self.model = model
@@ -375,23 +397,25 @@ public struct MissionState: Sendable {
                 map.revision += 1
             }
 
-        case let .text(agentId, text, _):
+        case let .text(agentId, text, who):
             thinking = nil
-            append(.message(agent: agentName(agentId), text: text, isWorker: agentId != rootAgent), worker: agentId != rootAgent)
+            let author = displayName(who, agentId)
+            append(.message(agent: author, text: text, isWorker: agentId != rootAgent), worker: agentId != rootAgent, author: author)
 
-        case let .thinking(agentId, _):
-            thinking = agentName(agentId)
+        case let .thinking(agentId, who):
+            thinking = displayName(who, agentId)
 
-        case let .toolStart(id, agentId, name, op, target, input, _):
+        case let .toolStart(id, agentId, name, op, target, input, who):
             thinking = nil
+            let author = displayName(who, agentId)
             stats.toolCalls += 1
             stats.opCounts[op, default: 0] += 1
             let summary = Format.inputSummary(tool: name, input: input)
             let shown = target.kind == .file && name != "Bash" ? target.key : (summary.isEmpty ? (target.detail ?? target.label) : summary)
             let row = ToolRow(toolID: id, name: name, op: op, target: target, summary: shown, agentId: agentId,
-                              agentName: agentName(agentId), input: input, status: .running, output: "")
+                              agentName: author, input: input, status: .running, output: "")
             tools[id] = row
-            feedIndex[id] = append(.tool(row), worker: agentId != rootAgent)
+            feedIndex[id] = append(.tool(row), worker: agentId != rootAgent, author: author)
             if op != .spawn { flyOut(toolID: id, agentId: agentId, name: name, op: op, target: target, summary: shown, now: now) }
 
         case let .toolEnd(id, isError, summary):
@@ -492,7 +516,7 @@ public struct MissionState: Sendable {
                 append(.event(title: round > 1 ? "Cross Review · Round \(round)" : "Cross Review",
                               text: "\(reviewer) reviews \(author)’s changes before anything is applied.", symbol: "checkmark.seal"), worker: false)
             } else {
-                let title = approved == true ? "Review Approved" : approved == false ? "Changes Requested" : "Review"
+                let title = (approved == true ? "Review approved" : approved == false ? "Changes requested" : "Review") + " · \(reviewer)"
                 let body = String((findings ?? "").prefix(2500))
                 append(.review(approved: approved, title: title, findings: body.isEmpty && approved == true ? "No problems found." : body), worker: false)
             }
@@ -508,9 +532,9 @@ public struct MissionState: Sendable {
     // MARK: Feed
 
     @discardableResult
-    private mutating func append(_ kind: FeedItem.Kind, worker: Bool) -> Int {
+    private mutating func append(_ kind: FeedItem.Kind, worker: Bool, author: String? = nil) -> Int {
         nextFeedID += 1
-        feed.append(FeedItem(id: nextFeedID, kind: kind, isWorker: worker))
+        feed.append(FeedItem(id: nextFeedID, kind: kind, isWorker: worker, author: author, time: clock))
         if feed.count > 700 { feed.removeFirst(feed.count - 700) }
         return nextFeedID
     }

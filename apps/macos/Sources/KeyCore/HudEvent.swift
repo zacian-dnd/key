@@ -28,7 +28,7 @@ public enum ToolOp: String, Codable, Sendable, CaseIterable {
         case .search: "magnifyingglass"
         case .exec: "terminal"
         case .fetch: "globe"
-        case .plan: "checklist"
+        case .plan: "list.bullet"
         case .spawn: "person.2"
         case .other: "wrench.and.screwdriver"
         }

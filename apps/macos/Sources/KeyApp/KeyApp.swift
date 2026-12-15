@@ -43,13 +43,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Every command lives in the menu bar, with the standard shortcuts.
+/// Every command lives in the menu bar, with the standard shortcuts; the
+/// toolbar only repeats the most used ones.
 struct KeyCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Session") { Task { await model.newSession() } }
+            Button("New Task") { Task { await model.newTask() } }
                 .keyboardShortcut("n")
                 .disabled(model.phase != .ready || model.live.status.isBusy)
             Divider()
@@ -60,50 +61,65 @@ struct KeyCommands: Commands {
                 .disabled(model.phase != .ready)
         }
 
-        CommandGroup(after: .sidebar) {
-            Divider()
-            ForEach(Array(MapMode.allCases.enumerated()), id: \.element) { i, mode in
-                Button(mode.title) { withAnimation(Motion.standard) { model.mapMode = mode } }
-                    .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: .command)
-            }
-            Divider()
-            Button(model.showInspector ? "Hide Inspector" : "Show Inspector") {
-                withAnimation(Motion.standard) { model.showInspector.toggle() }
-            }
-            .keyboardShortcut("i", modifiers: [.command, .option])
-        }
+        SidebarCommands()
+        InspectorCommands()
 
         CommandMenu("Mission") {
-            Button("Run Task") { Task { await model.run() } }
+            Button("Run") { Task { await model.run() } }
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!model.canRun || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!model.canSend)
             Button("Stop") { Task { await model.stop() } }
                 .keyboardShortcut(".", modifiers: .command)
                 .disabled(!model.live.status.isBusy)
             Divider()
             Button("Apply Changes") { Task { await model.applyMission() } }
-                .disabled(!(model.live.mission?.status.isOpen ?? false) || model.live.status.isBusy)
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(!model.canApply)
             Button("Discard Changes…") { model.confirmingDiscard = true }
-                .disabled(!(model.live.mission?.status.isOpen ?? false) || model.live.status.isBusy)
+                .disabled(!model.canDiscard)
+            Button("Undo All…") { model.confirmingUndoAll = true }
+                .disabled(!model.canUndoAll)
             Divider()
-            Button("Replays…") { model.sheet = .replays }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(model.phase != .ready || model.activeProject == nil)
+            Picker("Crew Mode", selection: crewMode) {
+                ForEach(CrewMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .disabled(model.settings == nil || model.live.status.isBusy)
+            Divider()
+            Button("Show All Changes") {
+                model.selectedCheckpoint = nil
+                model.openChanges()
+            }
+            .disabled(model.live.mission == nil || model.isReplaying)
+            Button("Show Checkpoints") {
+                model.inspectorTab = .checkpoints
+                model.showInspector = true
+            }
+            .disabled(model.live.mission == nil)
+            Divider()
             Button("Watch a Demo") { Task { await model.startDemo() } }
                 .disabled(model.phase != .ready || model.live.status.isBusy)
-            Divider()
             Button("Refresh Usage") { Task { await model.refreshUsage() } }
                 .disabled(model.phase != .ready)
         }
 
         CommandGroup(before: .windowList) {
-            Button("Phone Link…") { model.sheet = .phoneLink }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
-                .disabled(model.phase != .ready)
+            Button("Replays…") { model.sheet = .replays }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(model.phase != .ready || model.activeProject == nil)
             Button("Skills…") { model.sheet = .skills }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
                 .disabled(model.phase != .ready)
+            Button("Phone Link…") { model.sheet = .phoneLink }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(model.phase != .ready)
             Divider()
         }
+    }
+
+    private var crewMode: Binding<CrewMode> {
+        Binding(get: { model.settings?.crewMode ?? .single },
+                set: { mode in Task { await model.setCrewMode(mode) } })
     }
 }

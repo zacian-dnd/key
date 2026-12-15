@@ -179,6 +179,20 @@ public actor EngineClient {
     }
 }
 
+// MARK: - Typed calls
+
+extension EngineClient {
+    /// Everything the active mission changed since it started, or nil without a mission.
+    public func missionDiff() async throws -> DiffResult? {
+        try await call("missionDiff", [], as: DiffResult?.self)
+    }
+
+    /// What one checkpoint (commit) of the active mission changed.
+    public func checkpointDiff(_ sha: String) async throws -> DiffResult? {
+        try await call("checkpointDiff", [.string(sha)], as: DiffResult?.self)
+    }
+}
+
 /// Runs the engine as a child process: `node sidecar.mjs`.
 public final class ProcessTransport: EngineTransport, @unchecked Sendable {
     public let lines: AsyncStream<Data>

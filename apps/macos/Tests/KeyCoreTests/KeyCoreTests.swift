@@ -278,3 +278,153 @@ final class AppContractTests: XCTestCase {
         XCTAssertEqual(ToolRow.displayName("mcp__github__create_issue"), "github create issue")
     }
 }
+
+final class UnifiedDiffTests: XCTestCase {
+    private let sample = [
+        "diff --git a/src/theme/dark.ts b/src/theme/dark.ts",
+        "new file mode 100644",
+        "index 0000000..e69de29",
+        "--- /dev/null",
+        "+++ b/src/theme/dark.ts",
+        "@@ -0,0 +1,3 @@",
+        "+export const dark = {",
+        "+  bg: '#000',",
+        "+};",
+        "diff --git a/src/app.ts b/src/app.ts",
+        "index 1111111..2222222 100644",
+        "--- a/src/app.ts",
+        "+++ b/src/app.ts",
+        "@@ -10,4 +10,5 @@ export function app() {",
+        " import { a } from './a';",
+        "-const theme = light;",
+        "+const theme = dark;",
+        "+const toggle = true;",
+        " ",
+        " run();",
+        "\\ No newline at end of file",
+        "diff --git a/old.txt b/new.txt",
+        "similarity index 90%",
+        "rename from old.txt",
+        "rename to new.txt",
+        "diff --git a/logo.png b/logo.png",
+        "index 3333333..4444444 100644",
+        "Binary files a/logo.png and b/logo.png differ",
+        "diff --git a/gone.ts b/gone.ts",
+        "deleted file mode 100644",
+        "--- a/gone.ts",
+        "+++ /dev/null",
+        "@@ -1,2 +0,0 @@",
+        "-a",
+        "-b",
+        "… (diff truncated at 60000 characters)",
+    ].joined(separator: "\n")
+
+    func testFilesStatusesAndCounts() throws {
+        let d = UnifiedDiff(parsing: sample)
+        XCTAssertTrue(d.truncated)
+        XCTAssertEqual(d.files.map(\.path), ["src/theme/dark.ts", "src/app.ts", "new.txt", "logo.png", "gone.ts"])
+        XCTAssertEqual(d.files.map(\.status), [.added, .modified, .renamed, .binary, .deleted])
+        XCTAssertEqual(d.files.map(\.status.letter), ["A", "M", "R", "B", "D"])
+        XCTAssertEqual(d.files[2].oldPath, "old.txt")
+        XCTAssertNil(d.files[0].oldPath)
+        XCTAssertEqual(d.files[2].notes, ["similarity 90%"])
+        XCTAssertEqual(d.files[3].notes, ["Binary files a/logo.png and b/logo.png differ"])
+        XCTAssertEqual(d.additions, 5)
+        XCTAssertEqual(d.deletions, 3)
+        XCTAssertEqual(d.files[0].additions, 3)
+        XCTAssertEqual(d.files[4].deletions, 2)
+        XCTAssertEqual(d.file("src/app.ts")?.hunks.count, 1)
+        XCTAssertNil(d.file("missing"))
+    }
+
+    func testLineNumbersAndKinds() throws {
+        let d = UnifiedDiff(parsing: sample)
+        let created = try XCTUnwrap(d.files.first?.hunks.first)
+        XCTAssertEqual(created.oldStart, 0)
+        XCTAssertEqual(created.newStart, 1)
+        XCTAssertEqual(created.lines.map(\.newNumber), [1, 2, 3])
+        XCTAssertTrue(created.lines.allSatisfy { $0.kind == .add && $0.oldNumber == nil })
+
+        let hunk = try XCTUnwrap(d.file("src/app.ts")?.hunks.first)
+        XCTAssertEqual(hunk.header, "@@ -10,4 +10,5 @@ export function app() {")
+        XCTAssertEqual(hunk.lines.map(\.kind), [.context, .del, .add, .add, .context, .context, .note])
+        XCTAssertEqual(hunk.lines.map(\.oldNumber), [10, 11, nil, nil, 12, 13, nil])
+        XCTAssertEqual(hunk.lines.map(\.newNumber), [10, nil, 11, 12, 13, 14, nil])
+        XCTAssertEqual(hunk.lines[1].text, "const theme = light;")
+        XCTAssertEqual(hunk.lines[4].text, "")
+        XCTAssertEqual(Set(hunk.lines.map(\.id)).count, hunk.lines.count, "line ids are unique in a file")
+
+        let gone = try XCTUnwrap(d.file("gone.ts")?.hunks.first)
+        XCTAssertEqual(gone.lines.map(\.oldNumber), [1, 2])
+        XCTAssertTrue(gone.lines.allSatisfy { $0.kind == .del })
+    }
+
+    func testTrailingNewlinePlainDiffsAndEdgeCases() {
+        let d = UnifiedDiff(parsing: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n")
+        XCTAssertEqual(d.files.count, 1)
+        XCTAssertFalse(d.truncated)
+        XCTAssertEqual(d.files[0].hunks[0].lines.map(\.kind), [.del, .add], "the final newline is not a context line")
+
+        let plain = UnifiedDiff(parsing: "--- a/y.txt\r\n+++ b/y.txt\r\n@@ -3,2 +3,2 @@\r\n-old\r\n+new\r\n same")
+        XCTAssertEqual(plain.files.map(\.path), ["y.txt"])
+        XCTAssertEqual(plain.files[0].hunks[0].lines.map(\.text), ["old", "new", "same"])
+
+        let two = UnifiedDiff(parsing: "diff --git a/z b/z\n@@ -1 +1 @@\n-a\n+b\n@@ -20,2 +20,2 @@\n c\n-d\n+e\n")
+        XCTAssertEqual(two.files[0].hunks.map(\.newStart), [1, 20])
+        XCTAssertEqual(two.files[0].hunks.map(\.id), [0, 1])
+
+        XCTAssertTrue(UnifiedDiff(parsing: "").files.isEmpty)
+        XCTAssertEqual(UnifiedDiff.hunkStart("@@ -5 +7 @@")?.old, 5)
+        XCTAssertEqual(UnifiedDiff.hunkStart("@@ -5 +7 @@")?.new, 7)
+        XCTAssertNil(UnifiedDiff.hunkStart("@@ nonsense @@"))
+        XCTAssertEqual(UnifiedDiff.stripPrefix(" \"b/src/a b.ts\" "), "src/a b.ts")
+        XCTAssertFalse(UnifiedDiff.isTruncationNote("… (diff truncated at lots of characters)"))
+    }
+
+    func testDiffResultDecodesAndParses() throws {
+        let r = try JSONDecoder().decode(DiffResult.self, from: Data(#"{"diff":"diff --git a/q b/q\n@@ -1 +1 @@\n-1\n+2\n","stat":" q | 2 +-","files":["q"]}"#.utf8))
+        XCTAssertEqual(r.files, ["q"])
+        XCTAssertEqual(r.parsed.files.first?.additions, 1)
+        XCTAssertNil(try JSONValue.null.decode(DiffResult?.self))
+    }
+
+    func testEngineDiffCalls() async throws {
+        let t = FakeTransport()
+        t.onSend = { msg in
+            guard let id = msg["id"]?.number else { return }
+            switch msg["method"]?.string ?? "" {
+            case "missionDiff": t.emit(#"{"id":\#(Int(id)),"result":{"diff":"","stat":"","files":["a.ts"]}}"#)
+            case "checkpointDiff":
+                XCTAssertEqual(msg["params"], .array(["abc1234"]))
+                t.emit(#"{"id":\#(Int(id)),"result":null}"#)
+            default: break
+            }
+        }
+        let client = EngineClient(transport: t)
+        t.emit(#"{"ready":{"version":"1","protocol":1}}"#)
+        _ = try await client.waitUntilReady()
+        let all = try await client.missionDiff()
+        XCTAssertEqual(all?.files, ["a.ts"])
+        let one = try await client.checkpointDiff("abc1234")
+        XCTAssertNil(one)
+        t.close()
+    }
+}
+
+final class FeedAuthorTests: XCTestCase {
+    func testWhoNamesTheAuthor() {
+        var s = MissionState()
+        let t0 = Date(timeIntervalSince1970: 5_000)
+        s.apply(.text(agentId: rootAgent, text: "Planning.", who: "Claude Haiku 5.5 · Claude plan"), now: t0)
+        s.apply(.toolStart(id: "1", agentId: rootAgent, name: "Read", op: .read, target: ToolTarget(kind: .file, key: "a.ts", label: "a.ts"), input: .object([:]), who: nil), now: t0 + 1)
+        s.apply(.thinking(agentId: "w1", who: "GPT · ChatGPT plan"), now: t0 + 2)
+        XCTAssertEqual(s.feed.map(\.author), ["Claude Haiku 5.5", "KEY"])
+        XCTAssertEqual(s.feed.map(\.time), [t0, t0 + 1])
+        XCTAssertEqual(s.thinking, "GPT")
+        s.apply(.review(stage: "done", reviewer: "Opus", author: "Haiku", round: 1, approved: true, findings: nil))
+        guard case let .review(approved, title, _)? = s.feed.last?.kind else { return XCTFail("the review is in the feed") }
+        XCTAssertEqual(approved, true)
+        XCTAssertEqual(title, "Review approved · Opus")
+        XCTAssertNil(s.feed.last?.author)
+    }
+}

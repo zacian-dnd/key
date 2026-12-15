@@ -11,7 +11,7 @@ struct ApprovalSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: symbol)
-                    .font(.system(size: 28))
+                    .font(.title)
                     .foregroundStyle(.tint)
                     .frame(width: 36)
                     .accessibilityHidden(true)

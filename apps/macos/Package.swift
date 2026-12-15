@@ -1,10 +1,10 @@
 // swift-tools-version: 6.0
-// KEY for macOS: a native SwiftUI + SceneKit app on top of the KEY engine
+// KEY for macOS: a native SwiftUI app on top of the KEY engine
 // (Node sidecar, see src/engine/sidecar.ts).
 //
 //   KeyCore  — models, the engine client and the mission state. Foundation
 //              only, so it builds and is tested on Linux CI too.
-//   KeyApp   — the macOS app (SwiftUI, SceneKit, AppKit). macOS only.
+//   KeyApp   — the macOS app (SwiftUI, AppKit). macOS only.
 import PackageDescription
 
 var products: [Product] = [.library(name: "KeyCore", targets: ["KeyCore"])]

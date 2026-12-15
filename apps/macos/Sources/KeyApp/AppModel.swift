@@ -4,23 +4,14 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum MapMode: String, CaseIterable, Identifiable {
-    case galaxy, system, crew
+enum InspectorTab: String, CaseIterable, Identifiable {
+    case changes, checkpoints
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .galaxy: "All Projects"
-        case .system: "Project"
-        case .crew: "Crew"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .galaxy: "sparkles"
-        case .system: "circle.circle"
-        case .crew: "person.3"
+        case .changes: "Changes"
+        case .checkpoints: "Checkpoints"
         }
     }
 }
@@ -51,9 +42,21 @@ final class AppModel {
     var live = MissionState()
     var settings: PublicSettings?
     var remote: RemoteInfo?
-    var mapMode: MapMode = .system
-    var selection: MapSelection?
     var showInspector = true
+    var inspectorTab: InspectorTab = .changes
+    /// The checkpoint picked on the rail or in the inspector; nil shows all changes.
+    var selectedCheckpoint: String?
+    /// The diff the inspector shows (the selected checkpoint's, or the whole mission's).
+    var diff: UnifiedDiff?
+    /// Which selection `diff` belongs to: a checkpoint's sha, or "all".
+    var diffSource: String?
+    var diffLoading = false
+    var selectedFile: String?
+    /// A checkpoint waiting for "Restore to Here" to be confirmed.
+    var restoreTarget: Checkpoint?
+    var confirmingUndoAll = false
+    /// Bumped to move keyboard focus to the composer.
+    var composerFocusRequest = 0
     var replay: ReplayPlayer?
     var sheet: SheetKind?
     var alert: AppAlert?
@@ -66,12 +69,49 @@ final class AppModel {
     @ObservationIgnored private var engine: EngineClient?
     @ObservationIgnored private var transport: ProcessTransport?
     @ObservationIgnored private var pump: Task<Void, Never>?
+    @ObservationIgnored private var diffRequest = 0
 
     /// What the window shows: a replay while one is open, otherwise the live mission.
     var state: MissionState { replay?.state ?? live }
     var isReplaying: Bool { replay != nil }
     var activeProject: ProjectInfo? { settings?.activeProject }
     var canRun: Bool { phase == .ready && !live.status.isBusy && !isReplaying && activeProject != nil }
+    var canSend: Bool { canRun && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The live mission is still on its branch, waiting for Apply or Discard.
+    var missionIsOpen: Bool { live.mission?.status.isOpen ?? false }
+
+    /// The live mission has something to apply.
+    var hasChanges: Bool {
+        guard let m = live.mission, m.status.isOpen else { return false }
+        return !(m.files ?? []).isEmpty || !m.checkpoints.isEmpty
+    }
+
+    var canApply: Bool { hasChanges && !live.status.isBusy && !isReplaying }
+    var canDiscard: Bool { missionIsOpen && !live.status.isBusy && !isReplaying }
+    var canUndoAll: Bool { canDiscard && !(live.mission?.checkpoints.isEmpty ?? true) }
+
+    /// The shown mission's checkpoints, oldest first.
+    var checkpoints: [Checkpoint] {
+        (state.mission?.checkpoints ?? []).sorted { $0.time < $1.time }
+    }
+
+    /// `diff` matches what is selected now (not a previous checkpoint's).
+    var diffIsCurrent: Bool { diff != nil && diffSource == (selectedCheckpoint ?? "all") }
+    /// Loading the current selection's diff finished without one.
+    var diffFailed: Bool { diff == nil && !diffLoading && diffSource == (selectedCheckpoint ?? "all") }
+
+    var selectedCheckpointInfo: Checkpoint? {
+        guard let sha = selectedCheckpoint else { return nil }
+        return checkpoints.first { $0.sha == sha }
+    }
+
+    /// Changes whenever the inspector's diff should be fetched again.
+    var diffKey: String {
+        let m = live.mission
+        return [selectedCheckpoint ?? "all", m?.id ?? "", m?.status.rawValue ?? "", m?.checkpoints.last?.sha ?? "",
+                "\(m?.checkpoints.count ?? 0)", isReplaying ? "replay" : "live"].joined(separator: "|")
+    }
 
     // MARK: - Engine lifecycle
 
@@ -184,16 +224,14 @@ final class AppModel {
             break
         }
         live.apply(event)
-        if case .mission = event { selectionStillValid() }
+        if case .mission = event { checkpointStillValid() }
     }
 
-    private func selectionStillValid() {
-        guard let s = selection else { return }
-        switch s {
-        case .file(let k) where state.map.files[k] == nil: selection = nil
-        case .ship(let id) where state.map.ships[id] == nil: selection = nil
-        default: break
-        }
+    /// Forget a selected checkpoint that a rollback (or a new mission) removed.
+    private func checkpointStillValid() {
+        guard let sha = selectedCheckpoint else { return }
+        let exists = live.mission?.checkpoints.contains(where: { $0.sha == sha }) ?? false
+        if !exists { selectedCheckpoint = nil }
     }
 
     // MARK: - Settings and projects
@@ -208,7 +246,7 @@ final class AppModel {
 
     private func enterProject(_ s: PublicSettings) {
         replay = nil
-        selection = nil
+        clearDiff()
         live.reset()
         live.projectId = s.activeProjectId
         if let p = s.activeProject {
@@ -225,16 +263,10 @@ final class AppModel {
     }
 
     func selectProject(_ id: String) async {
-        guard id != settings?.activeProjectId else {
-            mapMode = .system
-            return
-        }
+        guard id != settings?.activeProjectId else { return }
         guard let s = await call("selectProject", [.string(id)], as: PublicSettings.self) else { return }
         settings = s
-        if s.activeProjectId == id {
-            enterProject(s)
-            withAnimation(Motion.standard) { mapMode = .system }
-        }
+        if s.activeProjectId == id { enterProject(s) }
     }
 
     func addProject(path: String? = nil) async {
@@ -242,7 +274,6 @@ final class AppModel {
         guard let result = await call("addProject", params, as: PublicSettings?.self), let s = result else { return }
         settings = s
         enterProject(s)
-        withAnimation(Motion.standard) { mapMode = .system }
     }
 
     func removeProject(_ id: String) async {
@@ -267,7 +298,14 @@ final class AppModel {
     func newSession() async {
         await perform("newSession")
         live.reset()
-        selection = nil
+        clearDiff()
+    }
+
+    /// File › New Task: a fresh session with the composer ready to type in.
+    func newTask() async {
+        if isReplaying { closeReplay() }
+        await newSession()
+        composerFocusRequest += 1
     }
 
     func startDemo() async {
@@ -275,7 +313,6 @@ final class AppModel {
         live.reset()
         if let ok = await call("startDemo", as: Bool.self), ok {
             demoRunning = true
-            withAnimation(Motion.standard) { mapMode = .system }
         }
     }
 
@@ -301,9 +338,88 @@ final class AppModel {
         await refreshMission()
     }
 
+    /// Go back to a checkpoint; "start" undoes everything the mission did.
     func rollback(to sha: String) async {
         await perform("rollbackMission", [.string(sha)])
+        if sha == "start" { selectedCheckpoint = nil }
         await refreshMission()
+        checkpointStillValid()
+    }
+
+    func undoAll() async { await rollback(to: "start") }
+
+    func setCrewMode(_ mode: CrewMode) async {
+        await save(SettingsPatch(crewMode: mode))
+    }
+
+    // MARK: - Checkpoints and diffs
+
+    /// Pick a checkpoint on the rail; picking it again goes back to all changes.
+    func toggleCheckpoint(_ sha: String) {
+        selectedCheckpoint = selectedCheckpoint == sha ? nil : sha
+        if selectedCheckpoint != nil {
+            inspectorTab = .changes
+            showInspector = true
+        }
+    }
+
+    /// Move the checkpoint selection along the rail (−1 earlier, +1 later).
+    func stepCheckpoint(_ delta: Int) {
+        let list = checkpoints
+        guard !list.isEmpty else { return }
+        let current = selectedCheckpoint.flatMap { sha in list.firstIndex { $0.sha == sha } }
+        let next: Int
+        if let current {
+            next = min(max(current + delta, 0), list.count - 1)
+        } else {
+            next = delta < 0 ? list.count - 1 : 0
+        }
+        selectedCheckpoint = list[next].sha
+    }
+
+    /// Show the selected checkpoint's (or the mission's) changes in the inspector.
+    func openChanges() {
+        inspectorTab = .changes
+        showInspector = true
+    }
+
+    func loadDiff() async {
+        diffRequest += 1
+        let request = diffRequest
+        guard let engine, !isReplaying, live.mission != nil else {
+            diff = nil
+            diffSource = nil
+            diffLoading = false
+            return
+        }
+        let sha = selectedCheckpoint
+        diffLoading = true
+        var parsed: UnifiedDiff?
+        do {
+            let result: DiffResult?
+            if let sha {
+                result = try await engine.checkpointDiff(sha)
+            } else {
+                result = try await engine.missionDiff()
+            }
+            parsed = result.map { UnifiedDiff(parsing: $0.diff) }
+        } catch {
+            parsed = nil
+        }
+        // A newer request (another checkpoint picked meanwhile) wins.
+        guard request == diffRequest else { return }
+        diff = parsed
+        diffSource = sha ?? "all"
+        diffLoading = false
+        if parsed?.file(selectedFile) == nil { selectedFile = parsed?.files.first?.path }
+    }
+
+    private func clearDiff() {
+        selectedCheckpoint = nil
+        selectedFile = nil
+        diff = nil
+        diffSource = nil
+        restoreTarget = nil
     }
 
     func initGit() async {
@@ -324,16 +440,15 @@ final class AppModel {
         }
         let player = ReplayPlayer(data: data, project: activeProject)
         replay = player
-        selection = nil
+        selectedCheckpoint = nil
         sheet = nil
-        withAnimation(Motion.standard) { mapMode = .system }
         player.play()
     }
 
     func closeReplay() {
         replay?.pause()
         replay = nil
-        selection = nil
+        selectedCheckpoint = nil
     }
 
     // MARK: - Phone Link
@@ -346,14 +461,16 @@ final class AppModel {
 
 // MARK: - Motion
 
-/// One motion vocabulary for the whole app: critically damped springs, and
-/// nothing at all when Reduce Motion is on.
+/// One motion vocabulary for the whole app: critically damped springs (no
+/// bounce: nothing here is flicked or thrown), and cuts or cross-fades when
+/// Reduce Motion is on. Views read Reduce Motion from the environment.
 enum Motion {
-    static var reduce: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    /// Moving and resizing things.
-    static var standard: Animation? { reduce ? nil : .spring(response: 0.35, dampingFraction: 1) }
-    /// Things appearing; a cross-fade under Reduce Motion.
-    static var appear: Animation { reduce ? .easeInOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 1) }
+    /// The one spring: critically damped.
+    static let spring = Animation.spring(response: 0.35, dampingFraction: 1)
+    /// Moving and inserting things; a cut under Reduce Motion.
+    static func move(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : spring }
+    /// Swapping content in place (the inspector when a checkpoint is picked).
+    static let crossFade = Animation.easeInOut(duration: 0.15)
 }
 
 // MARK: - Host requests
