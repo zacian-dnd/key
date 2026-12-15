@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,7 +72,7 @@ function startTask(prompt: string, source: 'desktop' | 'phone'): void {
   }
   const s = loadSettings();
   if (!s.activeProjectId) {
-    send({ kind: 'error', message: 'Your galaxy is empty. Add a star system (a project folder) first: GALAXY → + NEW STAR SYSTEM.' });
+    send({ kind: 'error', message: 'No project yet. Add a project folder first (File → Add Project…).' });
     return;
   }
   recorder.start(s.activeProjectId, prompt.split('\n')[0].slice(0, 120));
@@ -183,18 +183,34 @@ ipcMain.handle('key:testNtfy', async () => {
 });
 crew.setProject(loadSettings().activeProjectId);
 
+const overlaySymbol = () => (nativeTheme.shouldUseDarkColors ? '#ececf0' : '#1d1d1f');
+
+/** The OS accent colour as #rrggbb (macOS and Windows), else null. */
+function osAccent(): string | null {
+  try {
+    const c = systemPreferences.getAccentColor?.();
+    return c && /^[0-9a-f]{6}/i.test(c) ? '#' + c.slice(0, 6).toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+ipcMain.handle('key:accentColor', () => osAccent());
+
 function createWindow(): void {
   const isMac = process.platform === 'darwin';
+  const isWin = process.platform === 'win32';
   win = new BrowserWindow({
     width: 1480,
     height: 920,
     minWidth: 1000,
     minHeight: 640,
-    backgroundColor: '#02060b',
+    // transparent so the macOS sidebar can show the vibrancy; the page paints its own content background
+    backgroundColor: '#00000000',
     title: 'KEY',
     show: false,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
-    ...(isMac ? {} : { titleBarOverlay: { color: '#02060b', symbolColor: '#5fe9ff', height: 36 } }),
+    ...(isMac ? { trafficLightPosition: { x: 16, y: 15 }, vibrancy: 'sidebar' as const, visualEffectState: 'active' as const } : {}),
+    ...(isWin ? { backgroundMaterial: 'mica' as const, titleBarOverlay: { color: '#00000000', symbolColor: overlaySymbol(), height: 44 } } : {}),
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
       contextIsolation: true,
@@ -203,6 +219,11 @@ function createWindow(): void {
     },
   });
   win.once('ready-to-show', () => win?.show());
+  if (isWin) {
+    nativeTheme.on('updated', () => {
+      if (win && !win.isDestroyed()) win.setTitleBarOverlay({ color: '#00000000', symbolColor: overlaySymbol(), height: 44 });
+    });
+  }
   win.webContents.on('did-finish-load', () => {
     void crew.refreshUsage(loadSettings());
     // a newer release on GitHub? show an UPDATE button (never in dev builds)
@@ -486,7 +507,80 @@ ipcMain.handle('key:portProjects', async (_e, req: PortRequest): Promise<PortRes
 
 ipcMain.handle('key:respondPermission', (_e, requestId: string, decision: PermissionDecision) => answer(requestId, decision));
 
+/** The application menu. Items tell the page what to do; the page calls the same code its buttons do. */
+function buildMenu(): void {
+  const isMac = process.platform === 'darwin';
+  const cmd = (command: string) => () => {
+    if (win && !win.isDestroyed()) win.webContents.send('key:menu', command);
+  };
+  const mod = isMac ? 'Cmd' : 'Ctrl';
+  const settingsItem: MenuItemConstructorOptions = { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: cmd('settings') };
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: 'about' },
+              { type: 'separator' },
+              settingsItem,
+              { type: 'separator' },
+              { role: 'services' },
+              { type: 'separator' },
+              { role: 'hide' },
+              { role: 'hideOthers' },
+              { role: 'unhide' },
+              { type: 'separator' },
+              { role: 'quit' },
+            ],
+          } as MenuItemConstructorOptions,
+        ]
+      : []),
+    {
+      label: 'File',
+      submenu: [
+        { label: 'New Task', accelerator: 'CmdOrCtrl+N', click: cmd('new-task') },
+        { type: 'separator' },
+        { label: 'Add Project…', accelerator: 'CmdOrCtrl+O', click: cmd('add-project') },
+        { label: 'Import Projects…', click: cmd('import-projects') },
+        ...(isMac ? [] : ([{ type: 'separator' }, settingsItem, { type: 'separator' }, { role: 'quit' }] as MenuItemConstructorOptions[])),
+      ],
+    },
+    { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Toggle Sidebar', accelerator: isMac ? 'Ctrl+Cmd+S' : 'Ctrl+B', click: cmd('toggle-sidebar') },
+        { type: 'separator' },
+        { label: 'Show Timeline', accelerator: `${mod}+1`, click: cmd('focus-timeline') },
+        { label: 'Show Diff', accelerator: `${mod}+2`, click: cmd('focus-diff') },
+        { label: 'Show Transcript', accelerator: `${mod}+3`, click: cmd('focus-transcript') },
+        ...(app.isPackaged ? [] : ([{ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }] as MenuItemConstructorOptions[])),
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: 'Mission',
+      submenu: [
+        { label: 'Run', accelerator: 'CmdOrCtrl+Return', click: cmd('run') },
+        { label: 'Stop', accelerator: 'CmdOrCtrl+.', click: cmd('stop') },
+        { type: 'separator' },
+        { label: 'Apply', click: cmd('apply') },
+        { label: 'Discard', click: cmd('discard') },
+        { label: 'Undo All', click: cmd('undo') },
+        { type: 'separator' },
+        { label: 'Replay…', click: cmd('replay') },
+      ],
+    },
+    { role: 'windowMenu' },
+    { role: 'help', submenu: [{ label: 'Watch a Demo', click: cmd('demo') }] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 app.whenReady().then(() => {
+  buildMenu();
   createWindow();
   if (loadSettings().remoteEnabled) void startRemote();
   app.on('activate', () => {

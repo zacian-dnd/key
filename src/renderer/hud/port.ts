@@ -26,7 +26,7 @@ export function toolList(scan: PortScan): string {
  * the tools' skills.
  */
 export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void, preScan?: PortScan): void {
-  const { el, close: closeModal } = openModal('<div id="po-body"><h3>⇪ PORT PROJECTS</h3><p class="lead">Scanning this computer for your other AI coding tools…</p></div>', 'wide port');
+  const { el, close: closeModal } = openModal('<div id="po-body"><h3>Import projects</h3><p class="lead">Scanning this computer for your other AI coding tools…</p></div>', 'wide port');
   const body = () => el.querySelector('#po-body') as HTMLDivElement;
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -48,7 +48,7 @@ export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void
       <label>
         <input type="checkbox" data-path="${esc(p.path)}" ${p.inKey ? 'disabled' : 'checked'}/>
         <div class="po-main">
-          <div class="po-name">${esc(p.name)} ${p.inKey ? '<span class="po-tool in">ALREADY IN KEY</span>' : ''}</div>
+          <div class="po-name">${esc(p.name)} ${p.inKey ? '<span class="po-tool">Already in KEY</span>' : ''}</div>
           <div class="po-path">${esc(p.path)}</div>
         </div>
         <div class="po-meta">${badges}<span class="po-when">${esc(ago(p.lastUsed))}</span></div>
@@ -60,15 +60,15 @@ export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void
     const fresh = scan.projects.filter((p) => !p.inKey);
     const withHistory = fresh.filter((p) => p.sessions > 0).length;
     body().innerHTML = `
-      <h3>⇪ PORT PROJECTS</h3>
+      <h3>Import projects</h3>
       ${
         scan.projects.length
           ? `<p class="lead">Found ${fresh.length} project${fresh.length === 1 ? '' : 's'} you worked on with ${esc(toolList(scan) || 'other tools')}. Each one you pick becomes a project with your current crew. Nothing in the folders changes.</p>`
-          : '<p class="lead">No projects from Claude Code, Codex, Cursor, VS Code, Windsurf, Gemini CLI or OpenCode were found on this computer. You can still add folders with + Add project.</p>'
+          : '<p class="lead">No projects from Claude Code, Codex, Cursor, VS Code, Windsurf, Gemini CLI or OpenCode were found on this computer. You can still add folders with Add Project.</p>'
       }
       ${
         fresh.length
-          ? `<div class="po-bar"><button class="link-btn" id="po-all">SELECT ALL</button><button class="link-btn" id="po-none">NONE</button><button class="link-btn" id="po-recent" title="Projects used in the last 90 days">RECENT ONLY</button><span class="po-count" id="po-count"></span></div>`
+          ? `<div class="po-bar"><button class="link-btn" id="po-all">Select All</button><button class="link-btn" id="po-none">None</button><button class="link-btn" id="po-recent" title="Projects used in the last 90 days">Recent Only</button><span class="po-count" id="po-count"></span></div>`
           : ''
       }
       ${scan.projects.length ? `<ul class="po-list">${scan.projects.map(projRow).join('')}</ul>` : ''}
@@ -81,7 +81,7 @@ export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void
       }
       ${
         scan.skills.length
-          ? `<div class="sk-sec">SKILLS FROM THOSE TOOLS <span class="opt">· already shared with the crew · copy to KEY's library to edit them or keep them if you uninstall the tool</span></div>
+          ? `<div class="sk-sec">Skills from those tools <span class="opt">already shared with the crew. Copy to KEY's library to edit them or keep them if you uninstall the tool.</span></div>
              <ul class="po-list skills">${scan.skills
                .map(
                  (s) => `<li class="po-row"><label><input type="checkbox" data-skill="${esc(s.dir)}"/>
@@ -92,8 +92,8 @@ export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void
       }
       <p class="sk-status" id="po-status"></p>
       <div class="actions">
-        <button class="btn" id="po-cancel">${fresh.length || scan.skills.length ? 'NOT NOW' : 'CLOSE'}</button>
-        ${fresh.length || scan.skills.length ? '<button class="btn primary" id="po-go">PORT</button>' : ''}
+        <button class="btn" id="po-cancel">${fresh.length || scan.skills.length ? 'Not Now' : 'Close'}</button>
+        ${fresh.length || scan.skills.length ? '<button class="btn primary" id="po-go">Import</button>' : ''}
       </div>`;
 
     const q = <T extends HTMLElement | null = HTMLElement>(s: string) => body().querySelector(s) as T;
@@ -106,7 +106,7 @@ export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void
       if (c) c.textContent = `${n} of ${boxes().length} selected`;
       const go = q<HTMLButtonElement | null>('#po-go');
       if (go) {
-        go.textContent = n || k ? `PORT ${n ? `${n} PROJECT${n === 1 ? '' : 'S'}` : ''}${n && k ? ' + ' : ''}${k ? `${k} SKILL${k === 1 ? '' : 'S'}` : ''}` : 'PORT';
+        go.textContent = n || k ? `Import ${n ? `${n} Project${n === 1 ? '' : 's'}` : ''}${n && k ? ' + ' : ''}${k ? `${k} Skill${k === 1 ? '' : 's'}` : ''}` : 'Import';
         go.disabled = !n && !k;
       }
     };
@@ -125,7 +125,7 @@ export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void
     q('#po-go')?.addEventListener('click', async () => {
       const go = q<HTMLButtonElement>('#po-go');
       go.disabled = true;
-      go.textContent = 'PORTING…';
+      go.textContent = 'Importing…';
       const r = await api.portProjects({
         paths: boxes()
           .filter((b) => b.checked)
@@ -136,16 +136,16 @@ export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void
           .map((b) => b.dataset.skill!),
       });
       if (r.errors.length && !r.added && !r.skills) {
-        q('#po-status').innerHTML = r.errors.map((e) => `<span class="warn-text">✕ ${esc(e)}</span>`).join('<br/>');
+        q('#po-status').innerHTML = r.errors.map((e) => `<span class="warn-text">✗ ${esc(e)}</span>`).join('<br/>');
         go.disabled = false;
         count();
         return;
       }
       body().innerHTML = `
-        <h3>⇪ PORT COMPLETE</h3>
+        <h3>Import complete</h3>
         <p class="lead">${r.added} new project${r.added === 1 ? '' : 's'} in KEY${r.skills ? ` · ${r.skills} skill${r.skills === 1 ? '' : 's'} copied to your library` : ''}${r.history ? ` · ${r.history} earlier request${r.history === 1 ? '' : 's'} brought along` : ''}.</p>
-        ${r.errors.length ? `<p>${r.errors.map((e) => `<span class="warn-text">✕ ${esc(e)}</span>`).join('<br/>')}</p>` : ''}
-        <div class="actions"><button class="btn primary" id="po-ok">DONE</button></div>`;
+        ${r.errors.length ? `<p>${r.errors.map((e) => `<span class="warn-text">✗ ${esc(e)}</span>`).join('<br/>')}</p>` : ''}
+        <div class="actions"><button class="btn primary" id="po-ok">Done</button></div>`;
       const s = await api.getSettings();
       onDone(s);
       q('#po-ok').addEventListener('click', close);
@@ -159,7 +159,7 @@ export function openPort(api: KeyApi, onDone: (s: PublicSettings | null) => void
       .scanForeignProjects()
       .then(render)
       .catch((e) => {
-        body().innerHTML = `<h3>⇪ PORT PROJECTS</h3><p class="warn-text">Scan failed: ${esc(String(e))}</p><div class="actions"><button class="btn" id="po-x">CLOSE</button></div>`;
+        body().innerHTML = `<h3>Import projects</h3><p class="warn-text">Scan failed: ${esc(String(e))}</p><div class="actions"><button class="btn" id="po-x">Close</button></div>`;
         (body().querySelector('#po-x') as HTMLElement).addEventListener('click', close);
       });
 }

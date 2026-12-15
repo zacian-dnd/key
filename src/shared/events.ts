@@ -328,6 +328,10 @@ export interface KeyApi {
   scanForeignProjects(): Promise<PortScan>;
   portProjects(req: PortRequest): Promise<PortResult>;
   onEvent(cb: (e: HudEvent) => void): () => void;
+  /** The OS accent colour as #rrggbb, or null where the platform has none. */
+  accentColor(): Promise<string | null>;
+  /** Application-menu commands ('new-task', 'run', 'apply', …). */
+  onMenu(cb: (command: string) => void): () => void;
   platform: string;
 }
 

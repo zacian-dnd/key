@@ -226,7 +226,7 @@ textarea:focus-visible {
   height: 10px;
   border-radius: 50%;
   background: var(--pc);
-  opacity: 0.45;
+  opacity: 0.8;
 }
 .r-activity li.busy .dot {
   opacity: 1;

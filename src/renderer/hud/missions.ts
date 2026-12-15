@@ -26,18 +26,18 @@ export function renderMissionSettings(el: HTMLElement, ctx: SettingsCtx): void {
   el.innerHTML = `
     <div class="sys-body">
       ${toggle('checkpoints', p.checkpoints, 'Git checkpoints', 'Each mission gets its own branch + worktree and a commit after every step. Roll back any step; parallel workers never clash.')}
-      <div class="sys-sub"><button class="btn small" data-act="init">INIT GIT</button><small>Not a git repo yet? This makes one (with a first commit).</small></div>
-      ${toggle('autoApply', p.autoApply, 'Auto-apply', 'Finished missions go into your folder automatically. Off: you press APPLY.', !p.checkpoints)}
+      <div class="sys-sub"><button class="btn small" data-act="init">Initialize Git</button><small>Not a git repo yet? This makes one (with a first commit).</small></div>
+      ${toggle('autoApply', p.autoApply, 'Auto-apply', 'Finished missions go into your folder automatically. Off: you press Apply.', !p.checkpoints)}
       ${toggle('review', p.review, 'Cross review', 'Before anything is applied, a model from another provider reviews the changes; the author fixes what it finds.', !p.checkpoints)}
-      <label class="sys-sub"><span>REVIEWER</span>
+      <label class="sys-sub"><span>Reviewer</span>
         <select data-f="reviewer" ${!p.review || !p.checkpoints ? 'disabled' : ''}>
           <option value="">Auto · a different model family</option>
           ${others.map((m) => `<option value="${m.id}" ${p.reviewerId === m.id ? 'selected' : ''}>${esc(memberName(s, m))}</option>`).join('')}
         </select>
       </label>
       ${toggle('syncInstructions', p.syncInstructions, 'One instructions file', 'Keep CLAUDE.md, AGENTS.md and GEMINI.md identical, so every model follows the same rules.')}
-      <div class="sys-sub"><button class="btn small" data-act="sync">SYNC NOW</button><span class="sys-sync"></span></div>
-      ${toggle('compressLocal', p.compressLocal, 'Local context compression', local ? `${esc(s.localModel)} summarises the mission log in the background, so handoffs stay small. Free.` : 'Needs a local model (Settings → Local). Handoffs use the recent log meanwhile.')}
+      <div class="sys-sub"><button class="btn small" data-act="sync">Sync Now</button><span class="sys-sync"></span></div>
+      ${toggle('compressLocal', p.compressLocal, 'Local context compression', local ? `${esc(s.localModel)} summarises the mission log in the background, so handoffs stay small. Free.` : 'Needs a local model (Settings, Connections, Local). Handoffs use the recent log meanwhile.')}
     </div>`;
 
   const save = (patch: Partial<MissionPrefs>) => ctx.save({ mission: { ...s.mission, ...patch } });
@@ -50,7 +50,7 @@ export function renderMissionSettings(el: HTMLElement, ctx: SettingsCtx): void {
     const r = await ctx.api.syncInstructionsNow(prefer);
     syncLine.innerHTML = esc(r.message);
     if (r.action === 'conflict' && r.files?.length) {
-      syncLine.innerHTML += `<div class="sys-keep">${r.files.map((f) => `<button class="chip-sm" data-keep="${esc(f)}">KEEP ${esc(f)}</button>`).join(' ')}</div>`;
+      syncLine.innerHTML += `<div class="sys-keep">${r.files.map((f) => `<button class="btn small" data-keep="${esc(f)}">Keep ${esc(f)}</button>`).join(' ')}</div>`;
       syncLine.querySelectorAll<HTMLButtonElement>('[data-keep]').forEach((b) => b.addEventListener('click', () => void runSync(b.dataset.keep)));
     }
   };

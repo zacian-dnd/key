@@ -3,65 +3,61 @@
 import type { ProviderId, ToolOp } from '../../shared/events.ts';
 import type { TimelineModel, TlLink, TlNode } from './timeline-model.ts';
 
-const SLOT = 34;
-const PAD_L = 22;
-const PAD_R = 60;
-const ROW = 40;
-const TOP = 6;
+const SLOT = 32;
+const PAD_L = 24;
+const PAD_R = 56;
+const ROW = 36;
+const TOP = 0;
 const GAP_MS = 20000;
 const GAP_W = 40;
 const BUFFER = 300;
 
+// All colours come from the page's CSS variables, so the timeline follows light and dark.
 const OP_COLOR: Record<ToolOp, string> = {
-  read: '#5fe9ff',
-  write: '#ffb547',
-  exec: '#6dffb3',
-  search: '#b48cff',
-  fetch: '#7aa2ff',
-  spawn: '#ff7ae0',
-  plan: '#9fb3c0',
-  other: '#9fb3c0',
+  read: 'var(--op-read)',
+  write: 'var(--op-write)',
+  exec: 'var(--op-exec)',
+  search: 'var(--op-search)',
+  fetch: 'var(--op-fetch)',
+  spawn: 'var(--op-spawn)',
+  plan: 'var(--op-plan)',
+  other: 'var(--op-plan)',
 };
-const PROVIDER_COLOR: Record<ProviderId, string> = {
-  anthropic: '#ff9b6b',
-  'claude-plan': '#ff9b6b',
-  openai: '#6dffb3',
-  chatgpt: '#6dffb3',
-  deepseek: '#7aa2ff',
-  local: '#b48cff',
-};
-const LINK_COLOR: Record<TlLink['kind'], string> = { delegate: '#ff7ae0', handoff: '#ffb547', review: '#6dffb3' };
+const provColor = (p: ProviderId) => `var(--prov-${p})`;
+const LINK_COLOR: Record<TlLink['kind'], string> = { delegate: 'var(--op-spawn)', handoff: 'var(--op-write)', review: 'var(--green)' };
+const shortLabel = (label: string) => label.split(' · ')[0];
 
 const CSS = `
-.tl-root{position:relative;display:flex;width:100%;background:var(--bg,#05080c);color:var(--text,#d6f6ff);font:12px/1.3 system-ui,-apple-system,Segoe UI,sans-serif;border-bottom:1px solid var(--line,rgba(95,233,255,.22));user-select:none;overflow:hidden}
-.tl-labels{position:relative;flex:0 0 150px;width:150px;border-right:1px solid var(--line,rgba(95,233,255,.22));background:var(--bg,#05080c);z-index:2}
-.tl-label{position:absolute;left:0;right:0;height:${ROW}px;display:flex;align-items:center;gap:7px;padding:0 10px;color:var(--text,#d6f6ff);white-space:nowrap}
+.tl-root{position:relative;display:flex;width:100%;background:var(--bg);color:var(--text);font:12px/1.3 var(--font);user-select:none;overflow:hidden}
+.tl-labels{position:relative;flex:0 0 168px;width:168px;background:var(--bg);z-index:2}
+.tl-label{position:absolute;left:0;right:0;height:${ROW}px;display:flex;align-items:center;gap:8px;padding:0 12px 0 16px;color:var(--text-2);white-space:nowrap;box-shadow:inset 0 -1px var(--sep)}
+.tl-label.last{box-shadow:none}
 .tl-label span.n{overflow:hidden;text-overflow:ellipsis}
-.tl-dot{flex:0 0 8px;width:8px;height:8px;border-radius:50%;background:var(--muted,#6f9fb0)}
-.tl-scroll{position:relative;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.tl-dot{flex:0 0 8px;width:8px;height:8px;border-radius:50%;background:var(--text-3)}
+.tl-scroll{position:relative;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden}
 .tl-svg{display:block}
-.tl-lane-line{stroke:var(--line,rgba(95,233,255,.22));stroke-width:1;stroke-dasharray:2 5;opacity:.7}
-.tl-brk{stroke:var(--line,rgba(95,233,255,.22));stroke-width:1;stroke-dasharray:1 4}
-.tl-brk-t{fill:var(--muted,#6f9fb0);font-size:10px;text-anchor:middle}
+.tl-lane-sep{stroke:var(--sep);stroke-width:1}
+.tl-brk{stroke:var(--sep-strong);stroke-width:1;stroke-dasharray:1 4}
+.tl-brk-t{fill:var(--text-2);font-size:11px;text-anchor:middle}
 .tl-node{cursor:pointer}
 .tl-node .hit{fill:transparent}
-.tl-node:hover .shape{filter:brightness(1.4)}
-.tl-dim{opacity:.22}
-.tl-sel{fill:none;stroke:var(--text,#d6f6ff);stroke-width:1.5}
-.tl-run .shape{animation:tl-pulse 1.1s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
-@keyframes tl-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(1.35)}}
-.tl-link{fill:none;stroke-width:1.4;opacity:.75}
-.tl-link.handoff{stroke-dasharray:5 4}
-.tl-playhead{stroke:#ff5d6c;stroke-width:1.5}
-.tl-live{position:absolute;right:10px;bottom:8px;z-index:3;border:1px solid var(--line,rgba(95,233,255,.22));background:var(--bg,#05080c);color:#ff5d6c;font:700 10px system-ui,sans-serif;letter-spacing:.08em;padding:3px 9px;border-radius:10px;cursor:pointer;display:none}
-.tl-live:hover{background:rgba(255,93,108,.15)}
-.tl-tip{position:fixed;z-index:1000;max-width:360px;padding:6px 9px;border:1px solid var(--line,rgba(95,233,255,.22));border-radius:6px;background:var(--bg,#05080c);color:var(--text,#d6f6ff);box-shadow:0 4px 18px rgba(0,0,0,.5);pointer-events:none;display:none;white-space:pre-wrap;word-break:break-word}
+.tl-node:hover .shape{opacity:.8}
+.tl-dim{opacity:.25}
+.tl-sel{fill:none;stroke:var(--accent);stroke-width:2}
+.tl-run .shape{animation:tl-pulse 1.1s ease-in-out infinite}
+@keyframes tl-pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.tl-link{fill:none;stroke-width:1.25;opacity:.7}
+.tl-link.handoff{stroke-dasharray:4 3}
+.tl-playhead{stroke:var(--red);stroke-width:1.5}
+.tl-live{position:absolute;right:12px;bottom:12px;z-index:3;height:24px;padding:0 10px;border:0;background:var(--sheet);color:var(--text);font:500 12px var(--font);border-radius:12px;box-shadow:var(--shadow-sm);display:none}
+.tl-live:hover{background:var(--control-hover)}
+.tl-tip{position:fixed;z-index:1000;max-width:360px;padding:8px 12px;border-radius:8px;background:var(--sheet);color:var(--text);box-shadow:var(--shadow-lg);pointer-events:none;display:none;white-space:pre-wrap;word-break:break-word}
 .tl-tip b{display:block;font-weight:600}
-.tl-tip i{display:block;font-style:normal;color:var(--muted,#6f9fb0);font-size:11px}
-.tl-menu{position:fixed;z-index:1001;min-width:150px;padding:4px;border:1px solid var(--line,rgba(95,233,255,.22));border-radius:6px;background:var(--bg,#05080c);box-shadow:0 4px 18px rgba(0,0,0,.5);display:none}
-.tl-menu button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--text,#d6f6ff);font:inherit;padding:6px 9px;border-radius:4px;cursor:pointer}
-.tl-menu button:hover{background:rgba(95,233,255,.14)}
-@media (prefers-reduced-motion:reduce){.tl-run .shape{animation:none}}
+.tl-tip span{display:block;color:var(--text-2);margin-top:2px}
+.tl-tip i{display:block;font-style:normal;color:var(--text-2);margin-top:4px}
+.tl-menu{position:fixed;z-index:1001;min-width:160px;padding:4px;border-radius:8px;background:var(--sheet);box-shadow:var(--shadow-lg);display:none}
+.tl-menu button{display:block;width:100%;min-height:28px;text-align:left;background:none;border:0;color:var(--text);font:inherit;padding:4px 8px;border-radius:5px}
+.tl-menu button:hover,.tl-menu button:focus-visible{background:var(--accent-fill);color:var(--on-accent)}
 `;
 
 function esc(s: string): string {
@@ -114,7 +110,7 @@ export class TimelineView {
     }
     this.root = document.createElement('div');
     this.root.className = 'tl-root';
-    this.root.innerHTML = `<div class="tl-labels"></div><div class="tl-scroll"><svg class="tl-svg" xmlns="http://www.w3.org/2000/svg"></svg></div><button class="tl-live" type="button" title="Follow the newest step">LIVE</button>`;
+    this.root.innerHTML = `<div class="tl-labels"></div><div class="tl-scroll" tabindex="0" aria-label="Timeline"><svg class="tl-svg" xmlns="http://www.w3.org/2000/svg"></svg></div><button class="tl-live" type="button" title="Follow the newest step">Follow</button>`;
     this.labels = this.root.querySelector('.tl-labels') as HTMLElement;
     this.scroll = this.root.querySelector('.tl-scroll') as HTMLElement;
     this.svg = this.root.querySelector('svg') as SVGSVGElement;
@@ -176,7 +172,7 @@ export class TimelineView {
     const lay = this.layout();
     const nLanes = Math.max(1, m.lanes.length);
     const height = nLanes * ROW + TOP * 2;
-    this.root.style.height = height + 12 + 'px';
+    this.root.style.height = height + 8 + 'px';
     this.svg.setAttribute('width', String(lay.width));
     this.svg.setAttribute('height', String(height));
 
@@ -187,7 +183,7 @@ export class TimelineView {
       this.labels.innerHTML = m.lanes
         .map(
           (l, i) =>
-            `<div class="tl-label" style="top:${TOP + i * ROW}px" title="${esc(l.label)}"><i class="tl-dot" style="background:${l.provider ? PROVIDER_COLOR[l.provider] : 'var(--muted,#6f9fb0)'}"></i><span class="n">${esc(l.label)}</span></div>`,
+            `<div class="tl-label${i === m.lanes.length - 1 ? ' last' : ''}" style="top:${TOP + i * ROW}px" title="${esc(l.label)}"><i class="tl-dot" style="background:${l.provider ? provColor(l.provider) : 'var(--text-3)'}"></i><span class="n">${esc(shortLabel(l.label))}</span></div>`,
         )
         .join('');
     }
@@ -207,16 +203,16 @@ export class TimelineView {
     const out: string[] = [];
     out.push(
       `<defs>${(Object.keys(LINK_COLOR) as TlLink['kind'][])
-        .map((k) => `<marker id="tl-ar-${k}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="${LINK_COLOR[k]}"/></marker>`)
+        .map((k) => `<marker id="tl-ar-${k}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:${LINK_COLOR[k]}"/></marker>`)
         .join('')}</defs>`,
     );
-    for (let i = 0; i < m.lanes.length; i++) {
-      const y = TOP + i * ROW + ROW / 2;
-      out.push(`<line class="tl-lane-line" x1="0" x2="${lay.width}" y1="${y}" y2="${y}"/>`);
+    for (let i = 0; i < m.lanes.length - 1; i++) {
+      const y = TOP + (i + 1) * ROW - 0.5;
+      out.push(`<line class="tl-lane-sep" x1="0" x2="${lay.width}" y1="${y}" y2="${y}"/>`);
     }
     for (const b of lay.breaks) {
       if (b.x < lo || b.x > hi) continue;
-      out.push(`<line class="tl-brk" x1="${b.x}" x2="${b.x}" y1="0" y2="${height}"/><text class="tl-brk-t" x="${b.x}" y="${TOP + 9}">⋯ ${fmtGap(b.ms)}</text>`);
+      out.push(`<line class="tl-brk" x1="${b.x}" x2="${b.x}" y1="0" y2="${height}"/><text class="tl-brk-t" x="${b.x}" y="${TOP + 12}">${fmtGap(b.ms)}</text>`);
     }
     // links
     for (const l of m.links) {
@@ -231,7 +227,7 @@ export class TimelineView {
       const dx = Math.max(18, Math.abs(x2 - x1) / 2);
       const dim = this.playhead !== null && b.t > this.playhead ? ' tl-dim' : '';
       out.push(
-        `<path class="tl-link ${l.kind}${dim}" d="M${x1 + 7} ${y1} C${x1 + 7 + dx} ${y1} ${x2 - 9 - dx} ${y2} ${x2 - 9} ${y2}" stroke="${LINK_COLOR[l.kind]}" marker-end="url(#tl-ar-${l.kind})"/>`,
+        `<path class="tl-link ${l.kind}${dim}" d="M${x1 + 7} ${y1} C${x1 + 7 + dx} ${y1} ${x2 - 9 - dx} ${y2} ${x2 - 9} ${y2}" style="stroke:${LINK_COLOR[l.kind]}" marker-end="url(#tl-ar-${l.kind})"/>`,
       );
     }
     // nodes (visible slots only)
@@ -270,49 +266,50 @@ export class TimelineView {
     const cls = ['tl-node'];
     if (n.status === 'running') cls.push('tl-run');
     if (this.playhead !== null && n.t > this.playhead) cls.push('tl-dim');
-    const col = n.op ? OP_COLOR[n.op] : '#9fb3c0';
+    const col = n.op ? OP_COLOR[n.op] : 'var(--text-3)';
+    const f = (c: string) => `style="fill:${c}"`;
     let shape: string;
     switch (n.kind) {
       case 'checkpoint':
-        shape = `<polygon class="shape" points="${x},${y - 8} ${x + 7},${y} ${x},${y + 8} ${x - 7},${y}" fill="#5fe9ff" stroke="#05080c" stroke-width="1"/>`;
+        shape = `<polygon class="shape" points="${x},${y - 7} ${x + 6},${y} ${x},${y + 7} ${x - 6},${y}" ${f('var(--text)')}/>`;
         break;
       case 'review': {
-        const c = n.approved === true ? '#6dffb3' : n.approved === false ? '#ffb547' : '#9fb3c0';
-        shape = `<rect class="shape" x="${x - 5.5}" y="${y - 5.5}" width="11" height="11" rx="1.5" fill="${c}"/>`;
+        const c = n.approved === true ? 'var(--green)' : n.approved === false ? 'var(--orange)' : 'var(--text-3)';
+        shape = `<rect class="shape" x="${x - 5}" y="${y - 5}" width="10" height="10" rx="2" ${f(c)}/>`;
         break;
       }
       case 'error':
-        shape = `<path class="shape" d="M${x - 5} ${y - 5}L${x + 5} ${y + 5}M${x + 5} ${y - 5}L${x - 5} ${y + 5}" stroke="#ff5d6c" stroke-width="2.4" stroke-linecap="round"/>`;
+        shape = `<path class="shape" d="M${x - 4} ${y - 4}L${x + 4} ${y + 4}M${x + 4} ${y - 4}L${x - 4} ${y + 4}" style="fill:none;stroke:var(--red)" stroke-width="2" stroke-linecap="round"/>`;
         break;
       case 'result': {
-        const c = n.status === 'error' ? '#ff5d6c' : '#6dffb3';
-        shape = `<path class="shape" d="M${x - 4} ${y + 8}V${y - 8}M${x - 4} ${y - 8}H${x + 7}L${x + 4} ${y - 4}L${x + 7} ${y}H${x - 4}" fill="${c}" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>`;
+        const c = n.status === 'error' ? 'var(--red)' : 'var(--green)';
+        shape = `<path class="shape" d="M${x - 4} ${y + 7}V${y - 7}M${x - 4} ${y - 7}H${x + 6}L${x + 3} ${y - 3.5}L${x + 6} ${y}H${x - 4}" style="fill:${c};stroke:${c}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`;
         break;
       }
       case 'prompt':
-        shape = `<rect class="shape" x="${x - 11}" y="${y - 6}" width="22" height="12" rx="6" fill="#5fe9ff"/>`;
+        shape = `<rect class="shape" x="${x - 9}" y="${y - 4}" width="18" height="8" rx="4" ${f('var(--text-2)')}/>`;
         break;
       case 'delegate':
-        shape = `<circle class="shape" cx="${x}" cy="${y}" r="6.5" fill="${OP_COLOR.spawn}" stroke="#05080c" stroke-width="1"/><circle cx="${x}" cy="${y}" r="2.2" fill="#05080c"/>`;
+        shape = `<circle class="shape" cx="${x}" cy="${y}" r="5.5" ${f(OP_COLOR.spawn)}/><circle cx="${x}" cy="${y}" r="2" ${f('var(--bg)')}/>`;
         break;
       case 'handoff':
-        shape = `<circle class="shape" cx="${x}" cy="${y}" r="6" fill="none" stroke="#ffb547" stroke-width="2" stroke-dasharray="3 2"/>`;
+        shape = `<circle class="shape" cx="${x}" cy="${y}" r="5" style="fill:none;stroke:var(--op-write)" stroke-width="1.75" stroke-dasharray="3 2"/>`;
         break;
       case 'routed':
-        shape = `<circle class="shape" cx="${x}" cy="${y}" r="5" fill="none" stroke="#b48cff" stroke-width="1.8"/>`;
+        shape = `<circle class="shape" cx="${x}" cy="${y}" r="4.5" style="fill:none;stroke:var(--op-search)" stroke-width="1.75"/>`;
         break;
       case 'text':
-        shape = `<circle class="shape" cx="${x}" cy="${y}" r="3.5" fill="#6f9fb0"/>`;
+        shape = `<circle class="shape" cx="${x}" cy="${y}" r="3" ${f('var(--text-3)')}/>`;
         break;
       case 'notice':
-        shape = `<circle class="shape" cx="${x}" cy="${y}" r="3" fill="#ffb547" opacity=".7"/>`;
+        shape = `<circle class="shape" cx="${x}" cy="${y}" r="2.5" ${f('var(--text-3)')}/>`;
         break;
       default: {
-        const err = n.status === 'error' ? ' stroke="#ff5d6c" stroke-width="2"' : '';
-        shape = `<circle class="shape" cx="${x}" cy="${y}" r="5.5" fill="${col}"${err}/>`;
+        const err = n.status === 'error' ? ' style="fill:' + col + ';stroke:var(--red);stroke-width:2"' : f(col);
+        shape = `<circle class="shape" cx="${x}" cy="${y}" r="3.5" ${err}/>`;
       }
     }
-    const ring = this.selected === n.id ? `<circle class="tl-sel" cx="${x}" cy="${y}" r="${n.kind === 'prompt' ? 14 : 11}"/>` : '';
+    const ring = this.selected === n.id ? `<circle class="tl-sel" cx="${x}" cy="${y}" r="${n.kind === 'prompt' ? 13 : 10}"/>` : '';
     return `<g class="${cls.join(' ')}" data-id="${esc(n.id)}"><circle class="hit" cx="${x}" cy="${y}" r="${SLOT / 2 - 3}"/>${shape}${ring}</g>`;
   }
 

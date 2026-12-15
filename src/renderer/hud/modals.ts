@@ -19,7 +19,12 @@ export function openModal(html: string, cls = ""): { el: HTMLDivElement; close: 
   back.className = 'modal-backdrop';
   back.innerHTML = `<div class="modal ${cls}">${html}</div>`;
   root().appendChild(back);
-  return { el: back.querySelector('.modal') as HTMLDivElement, close: () => back.remove() };
+  const el = back.querySelector('.modal') as HTMLDivElement;
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.tabIndex = -1;
+  el.focus({ preventScroll: true });
+  return { el, close: () => back.remove() };
 }
 
 export function modalOpen(): boolean {
@@ -86,17 +91,16 @@ export class PermissionPrompter {
     const diff = diffPreview(req.input);
     const desc = typeof req.input.description === 'string' ? req.input.description : req.description;
     const { el, close } = openModal(
-      `<h3>AUTHORIZATION REQUIRED</h3>
-       <p class="lead">${esc(req.title ?? 'KEY wants to use a tool that needs your approval.')}</p>
-       <div class="tool-name">${esc(req.toolName)}</div>
-       ${desc ? `<p class="lead">${esc(desc)}</p>` : ''}
+      `<h3>${esc(req.title ?? `Allow ${req.toolName}?`)}</h3>
+       <p class="lead">KEY wants to use <span class="mono">${esc(req.toolName)}</span>${desc ? `. ${esc(desc)}` : '. It needs your approval first.'}</p>
        ${summary ? `<pre>${esc(summary)}</pre>` : ''}
        ${diff ? `<pre>${diff}</pre>` : ''}
        <div class="actions">
-         <button class="btn danger" data-d="deny">DENY<span class="kbd">ESC</span></button>
-         ${req.canRemember ? '<button class="btn" data-d="allow_always">ALLOW FOR SESSION</button>' : ''}
-         <button class="btn primary" data-d="allow">ALLOW<span class="kbd">↵</span></button>
-       </div>`,
+         <button class="btn" data-d="deny">Deny</button>
+         ${req.canRemember ? '<button class="btn" data-d="allow_always" title="Allow this for the rest of the session">Always Allow</button>' : ''}
+         <button class="btn primary" data-d="allow">Allow Once</button>
+       </div>
+       <p class="keys">Esc to deny · Return to allow once</p>`,
       'warn',
     );
     const decide = (d: PermissionDecision) => {
@@ -126,6 +130,15 @@ export class PermissionPrompter {
 
 // ---------------------------------------------------------------- settings
 
+const PROVIDER_SHORT: Record<ProviderId, string> = {
+  anthropic: 'Anthropic API',
+  'claude-plan': 'Claude plan',
+  openai: 'OpenAI API',
+  chatgpt: 'ChatGPT plan',
+  deepseek: 'DeepSeek',
+  local: 'Local',
+};
+
 const MODE_INFO: Record<string, string> = {
   default: 'Ask me before edits and commands (safest).',
   acceptEdits: 'Edit files freely; ask before commands.',
@@ -145,7 +158,13 @@ const PROVIDER_BLURB: Record<ProviderId, string> = {
 export function openSettings(
   api: KeyApi,
   s: PublicSettings,
-  opts: { welcome?: boolean; onSaved: (s: PublicSettings) => void; onDemo?: () => void },
+  opts: {
+    welcome?: boolean;
+    onSaved: (s: PublicSettings) => void;
+    onDemo?: () => void;
+    sound?: { get: () => boolean; set: (on: boolean) => void };
+    renderMission?: (el: HTMLElement) => void;
+  },
 ): void {
   const anthropicHint = s.hasApiKey
     ? 'A key is saved (encrypted on this computer). Leave blank to keep it.'
@@ -155,7 +174,7 @@ export function openSettings(
   const claudeModelOptions = MODELS.map((m) => `<option value="${m.id}" ${m.id === s.model ? 'selected' : ''}>${m.label}</option>`).join('');
 
   const { el, close } = openModal(`
-    <h3>${opts.welcome ? 'WELCOME' : 'SETTINGS'}</h3>
+    <h3>${opts.welcome ? 'Welcome to KEY' : 'Settings'}</h3>
     <p class="lead">${
       opts.welcome
         ? 'KEY runs the same agent engine as Claude Code, with a timeline of everything it does. Pick the AI that powers it, or watch the demo first.'
@@ -163,15 +182,16 @@ export function openSettings(
     }</p>
 
     <div class="field">
-      <label>CREW <span class="opt">· the models KEY can use · top = first choice and failover order</span></label>
-      <div class="seg2" id="f-crew-mode">
-        <button type="button" data-mode="single">SINGLE MODEL + FAILOVER</button>
-        <button type="button" data-mode="advisor">★ ADVISOR DELEGATES TO CREW</button>
+      <div class="sec">Crew</div>
+      <span class="hint">The models KEY can use. The top one is the first choice and sets the failover order.</span>
+      <div class="segctl" id="f-crew-mode" role="group" aria-label="Crew mode">
+        <button type="button" data-mode="single">Single model + failover</button>
+        <button type="button" data-mode="advisor">Advisor delegates to crew</button>
       </div>
       <span class="hint" id="f-crew-help"></span>
       <div id="f-crew" class="crew-edit"></div>
       <div class="row crew-foot">
-        <button type="button" class="btn small" id="f-add">+ ADD MODEL</button>
+        <button type="button" class="btn small" id="f-add">Add Model</button>
         <label class="check"><input type="checkbox" id="f-failover" ${s.failover ? 'checked' : ''}/> When a model runs out of usage, hand its work to the next one</label>
       </div>
       <datalist id="dl-claude">${MODELS.map((m) => `<option value="${m.id}">${m.label}</option>`).join('')}</datalist>
@@ -181,7 +201,8 @@ export function openSettings(
     </div>
 
     <div class="field">
-      <label>CONNECTIONS <span class="opt">· sign in or add keys · ✓ = ready</span></label>
+      <div class="sec">Connections</div>
+      <span class="hint">Sign in or add keys. A check mark means ready.</span>
       <div class="seg" id="f-provider">
         ${PROVIDERS.map(
           (p) => `<button type="button" class="seg-btn ${p.id === s.provider ? 'on' : ''}" data-p="${p.id}">
@@ -192,7 +213,7 @@ export function openSettings(
 
     <section data-for="anthropic">
       <div class="field">
-        <label for="f-key">ANTHROPIC API KEY</label>
+        <label for="f-key">Anthropic API key</label>
         <input id="f-key" type="password" placeholder="${s.hasApiKey ? '•••••••••••••••• (saved)' : 'sk-ant-…'}" autocomplete="off" spellcheck="false" />
         <span class="hint">${esc(anthropicHint)}</span>
       </div>
@@ -204,26 +225,26 @@ export function openSettings(
         <ol>
           <li>Install Claude Code from <span class="mono">code.claude.com</span> (once).</li>
           <li>In a terminal run <span class="mono">claude</span>, type <span class="mono">/login</span> and sign in with your Claude account.</li>
-          <li>Come back and press <strong>CHECK SIGN-IN</strong>.</li>
+          <li>Come back and press <strong>Check Sign-In</strong>.</li>
         </ol>
         Tasks count toward your plan’s usage limits.
       </div>
       <div class="row status-row">
-        <button class="btn" id="f-check">CHECK SIGN-IN</button>
+        <button class="btn" id="f-check">Check Sign-In</button>
         <span class="status-line" id="f-login-status"></span>
       </div>
     </section>
 
     <section data-for="anthropic claude-plan">
       <div class="field">
-        <label for="f-model">DEFAULT CLAUDE MODEL <span class="opt">(for crew members without one)</span></label>
+        <label for="f-model">Default Claude model <span class="opt">for crew members without one</span></label>
         <select id="f-model">${claudeModelOptions}</select>
       </div>
     </section>
 
     <section data-for="openai">
       <div class="field">
-        <label for="f-oa-key">OPENAI API KEY</label>
+        <label for="f-oa-key">OpenAI API key</label>
         <input id="f-oa-key" type="password" placeholder="${s.hasOpenaiKey ? '•••••••••••••••• (saved)' : 'sk-…'}" autocomplete="off" spellcheck="false" />
         <span class="hint">${
           s.hasOpenaiKey ? 'A key is saved (encrypted). Leave blank to keep it.' : 'Create one at platform.openai.com → API keys. Stored encrypted on this computer only.'
@@ -237,15 +258,15 @@ export function openSettings(
         Tasks count toward your ChatGPT plan’s Codex usage limits.
       </div>
       <div class="row status-row">
-        <button class="btn primary" id="f-gpt-login">SIGN IN WITH CHATGPT</button>
-        <button class="btn" id="f-gpt-check">CHECK SIGN-IN</button>
+        <button class="btn primary" id="f-gpt-login">Sign In with ChatGPT</button>
+        <button class="btn" id="f-gpt-check">Check Sign-In</button>
       </div>
       <div class="status-line" id="f-gpt-status"></div>
     </section>
 
     <section data-for="openai chatgpt">
       <div class="field">
-        <label for="f-oa-model">DEFAULT CODEX MODEL <span class="opt">(optional)</span></label>
+        <label for="f-oa-model">Default Codex model <span class="opt">optional</span></label>
         <input id="f-oa-model" type="text" value="${esc(s.openaiModel)}" spellcheck="false" placeholder="Leave blank for Codex’s default model" />
         <span class="hint warn-text">The Codex engine can’t pause to ask permission. Instead it’s sandboxed: <em>Ask before acting</em> and <em>Auto-accept edits</em> let it change files only inside the working folder, with no network; <em>Plan only</em> is read-only; <em>Full autonomy</em> removes the sandbox.</span>
       </div>
@@ -253,23 +274,23 @@ export function openSettings(
 
     <section data-for="deepseek">
       <div class="field">
-        <label for="f-ds-key">DEEPSEEK API KEY</label>
+        <label for="f-ds-key">DeepSeek API key</label>
         <input id="f-ds-key" type="password" placeholder="${s.hasDeepseekKey ? '•••••••••••••••• (saved)' : 'sk-…'}" autocomplete="off" spellcheck="false" />
         <span class="hint">${
           s.hasDeepseekKey ? 'A key is saved (encrypted). Leave blank to keep it.' : 'Create one at platform.deepseek.com → API keys. Stored encrypted on this computer only.'
         }</span>
       </div>
       <div class="field">
-        <label for="f-ds-model">DEEPSEEK MODEL</label>
+        <label for="f-ds-model">DeepSeek model</label>
         <input id="f-ds-model" type="text" list="f-ds-models" value="${esc(s.deepseekModel)}" spellcheck="false" />
         <datalist id="f-ds-models">${DEEPSEEK_MODELS.map((m) => `<option value="${m}">`).join('')}</datalist>
-        <span class="hint">Type any model name DeepSeek lists if theirs have changed. Web search isn’t available with DeepSeek. The HUD shows your <strong>live spend</strong>, read from your DeepSeek balance.</span>
+        <span class="hint">Type any model name DeepSeek lists if theirs have changed. Web search isn’t available with DeepSeek. KEY shows your <strong>live spend</strong>, read from your DeepSeek balance.</span>
       </div>
     </section>
 
     <section data-for="local">
       <div class="field">
-        <label for="f-local-url">LOCAL SERVER</label>
+        <label for="f-local-url">Local server</label>
         <div class="row">
           ${LOCAL_PRESETS.map((p) => `<button type="button" class="btn small" data-preset="${p.url}">${esc(p.label)}</button>`).join('')}
         </div>
@@ -277,27 +298,28 @@ export function openSettings(
         <span class="hint">Any server that speaks the Anthropic Messages API: Ollama 0.14+, LM Studio 0.4.1+, llama.cpp server, vLLM…</span>
       </div>
       <div class="field">
-        <label for="f-local-model">MODEL</label>
+        <label for="f-local-model">Model</label>
         <div class="row">
           <input id="f-local-model" type="text" list="f-local-models" value="${esc(s.localModel)}" spellcheck="false" placeholder="e.g. qwen3-coder" />
-          <button class="btn" id="f-detect">DETECT</button>
+          <button class="btn" id="f-detect">Detect</button>
         </div>
         <datalist id="f-local-models"></datalist>
         <span class="hint" id="f-detect-status">Pick a model that’s good at tool use, with 32k+ context (e.g. Qwen3-Coder, GPT-OSS, Devstral). Small models often struggle with agent work.</span>
       </div>
       <div class="field">
-        <label for="f-local-token">ACCESS TOKEN <span class="opt">(optional)</span></label>
+        <label for="f-local-token">Access token <span class="opt">optional</span></label>
         <input id="f-local-token" type="password" placeholder="${s.hasLocalToken ? '•••••••• (saved)' : 'only if your server requires one'}" autocomplete="off" />
       </div>
     </section>
 
+    <div class="sec">General</div>
     <div class="field">
-      <label for="f-cwd">WORKING FOLDER</label>
-      <div class="row"><input id="f-cwd" type="text" value="${esc(s.cwd)}" spellcheck="false" /><button class="btn" id="f-browse">BROWSE</button></div>
+      <label for="f-cwd">Working folder</label>
+      <div class="row"><input id="f-cwd" type="text" value="${esc(s.cwd)}" spellcheck="false" /><button class="btn" id="f-browse">Browse…</button></div>
       <span class="hint">KEY can read, edit and run commands inside this folder.</span>
     </div>
     <div class="field">
-      <label for="f-mode">AUTONOMY</label>
+      <label for="f-mode">Autonomy</label>
       <select id="f-mode">${Object.keys(MODE_INFO)
         .map(
           (k) =>
@@ -310,12 +332,15 @@ export function openSettings(
     </div>
     <div class="field">
       <label class="check"><input type="checkbox" id="f-voice" ${s.voice ? 'checked' : ''}/> Speak mission reports aloud</label>
+      ${opts.sound ? `<label class="check"><input type="checkbox" id="f-sound" ${opts.sound.get() ? 'checked' : ''}/> Play sound effects</label>` : ''}
     </div>
+    ${opts.renderMission ? '<div class="sec">Missions</div><div id="f-mission"></div>' : ''}
     <div class="actions">
-      ${opts.onDemo ? '<button class="btn" id="f-demo">▶ WATCH DEMO</button>' : ''}
-      ${opts.welcome ? '' : '<button class="btn" id="f-cancel">CANCEL</button>'}
-      <button class="btn primary" id="f-save">SAVE</button>
+      ${opts.onDemo ? '<button class="btn" id="f-demo">Watch a Demo</button>' : ''}
+      ${opts.welcome ? '' : '<button class="btn" id="f-cancel">Cancel</button>'}
+      <button class="btn primary" id="f-save">Save</button>
     </div>`, 'wide');
+  if (opts.renderMission) opts.renderMission(el.querySelector('#f-mission') as HTMLElement);
 
   const $ = <T extends HTMLElement>(id: string) => el.querySelector('#' + id) as T;
   let provider: ProviderId = s.provider;
@@ -325,7 +350,7 @@ export function openSettings(
   let advisorId = s.advisorId ?? crew[0]?.id ?? null;
   let crewMode = s.crewMode;
   const providerOptions = (sel: ProviderId) =>
-    PROVIDERS.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.short)}</option>`).join('');
+    PROVIDERS.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(PROVIDER_SHORT[p.id])}</option>`).join('');
   const listFor = (p: ProviderId) => (p === 'anthropic' || p === 'claude-plan' ? 'dl-claude' : p === 'deepseek' ? 'dl-deepseek' : p === 'local' ? 'dl-local' : 'dl-openai');
   const placeholderFor = (p: ProviderId) =>
     p === 'openai' || p === 'chatgpt' ? 'Codex default' : p === 'local' ? s.localModel || 'model name' : p === 'deepseek' ? s.deepseekModel : s.model;
@@ -341,14 +366,14 @@ export function openSettings(
     $('f-crew').innerHTML = crew
       .map(
         (m, i) => `<div class="ce-row" data-i="${i}">
-          <button type="button" class="ce-star ${m.id === advisorId ? 'on' : ''}" title="${crewMode === 'advisor' ? 'Make advisor' : 'Make first choice'}">★</button>
-          <select class="ce-provider">${providerOptions(m.provider)}</select>
-          <input class="ce-model" type="text" list="${listFor(m.provider)}" value="${esc(m.model)}" placeholder="${esc(placeholderFor(m.provider))}" spellcheck="false" />
-          <label class="ce-on" title="Use this model"><input type="checkbox" ${m.enabled ? 'checked' : ''}/></label>
-          <button type="button" class="ce-btn ce-up" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>
-          <button type="button" class="ce-btn ce-down" title="Move down" ${i === crew.length - 1 ? 'disabled' : ''}>↓</button>
-          <button type="button" class="ce-btn ce-del" title="Remove" ${crew.length < 2 ? 'disabled' : ''}>✕</button>
-          <input class="ce-skills" type="text" value="${esc(m.skills)}" placeholder="What is it good at? e.g. cheapest, great at Blender Python" spellcheck="false" />
+          <button type="button" class="ce-star ${m.id === advisorId ? 'on' : ''}" title="${crewMode === 'advisor' ? 'Make advisor' : 'Make first choice'}" aria-label="${crewMode === 'advisor' ? 'Make advisor' : 'Make first choice'}" aria-pressed="${m.id === advisorId}">${m.id === advisorId ? '★' : '☆'}</button>
+          <select class="ce-provider" aria-label="Provider">${providerOptions(m.provider)}</select>
+          <input class="ce-model" aria-label="Model" type="text" list="${listFor(m.provider)}" value="${esc(m.model)}" placeholder="${esc(placeholderFor(m.provider))}" spellcheck="false" />
+          <label class="ce-on" title="Use this model"><input type="checkbox" aria-label="Use this model" ${m.enabled ? 'checked' : ''}/></label>
+          <button type="button" class="ce-btn ce-up" title="Move up" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button type="button" class="ce-btn ce-down" title="Move down" aria-label="Move down" ${i === crew.length - 1 ? 'disabled' : ''}>↓</button>
+          <button type="button" class="ce-btn ce-del" title="Remove" aria-label="Remove" ${crew.length < 2 ? 'disabled' : ''}>✗</button>
+          <input class="ce-skills" aria-label="What it is good at" type="text" value="${esc(m.skills)}" placeholder="What is it good at? e.g. cheapest, great at Blender Python" spellcheck="false" />
           <span class="ce-name">${esc(memberName(s, m))}${memberReady(pub, m) ? '' : ' · <span class="warn-text">connect this provider below</span>'}</span>
         </div>`,
       )
@@ -427,14 +452,14 @@ export function openSettings(
     line.textContent = 'Asking the Claude engine…';
     const r = await api.checkClaudeLogin();
     line.className = 'status-line ' + (r.signedIn ? 'ok' : 'bad');
-    line.textContent = (r.signedIn ? '✓ ' : '✕ ') + r.detail;
+    line.textContent = (r.signedIn ? '✓ ' : '✗ ') + r.detail;
   });
 
   // ChatGPT sign-in through Codex's own flow
   const gptStatus = (r: { signedIn: boolean; detail: string }) => {
     const line = $('f-gpt-status');
     line.className = 'status-line ' + (r.signedIn ? 'ok' : 'bad');
-    line.textContent = (r.signedIn ? '✓ ' : '✕ ') + r.detail;
+    line.textContent = (r.signedIn ? '✓ ' : '✗ ') + r.detail;
   };
   $('f-gpt-check').addEventListener('click', async () => {
     $('f-gpt-status').className = 'status-line';
@@ -515,6 +540,7 @@ export function openSettings(
       crewMode,
       failover: $<HTMLInputElement>('f-failover').checked,
     });
+    opts.sound?.set($<HTMLInputElement>('f-sound').checked);
     close();
     opts.onSaved(next);
   });

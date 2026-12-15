@@ -5,42 +5,44 @@ const LS_KEY = 'key.diffview.mode';
 const BIG = 400;
 
 const CSS = `
-.dv{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--bg,#05080c);color:var(--text,#d6f6ff);font:12px/1.5 var(--mono,ui-monospace,Menlo,Consolas,monospace)}
-.dv-head{display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--line,rgba(95,233,255,.22));flex:none}
+.dv{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--bg);color:var(--text);font:400 13px/1.4 var(--font)}
+.dv-head{display:flex;align-items:center;gap:12px;padding:0 12px 0 16px;height:36px;flex:none;border-bottom:1px solid var(--sep)}
 .dv-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dv-sum{color:var(--muted,#6f9fb0);margin-left:auto;white-space:nowrap}
-.dv-sum .a,.dv-fa{color:#4ade80}.dv-sum .d,.dv-fd{color:#f87171}
-.dv-toggle{display:flex;border:1px solid var(--line,rgba(95,233,255,.22));border-radius:5px;overflow:hidden;flex:none}
-.dv-toggle button{background:none;border:0;color:var(--muted,#6f9fb0);font:inherit;padding:2px 9px;cursor:pointer}
-.dv-toggle button.on{background:rgba(95,233,255,.14);color:var(--text,#d6f6ff)}
+.dv-sub{color:var(--text-2);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.dv-sum{color:var(--text-2);font-size:12px;margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.dv-sum .a,.dv-fa{color:var(--green)}.dv-sum .d,.dv-fd{color:var(--red)}
+.dv-toggle{display:flex;padding:2px;gap:2px;border-radius:7px;background:var(--control);flex:none}
+.dv-toggle button{height:24px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:var(--text-2);font:500 12px var(--font)}
+.dv-toggle button:hover{color:var(--text)}
+.dv-toggle button.on{background:var(--seg-on);color:var(--text);box-shadow:var(--shadow-sm)}
 .dv-main{display:flex;flex:1;min-height:0}
-.dv-list{width:240px;flex:none;overflow:auto;border-right:1px solid var(--line,rgba(95,233,255,.22));padding:4px 0}
-.dv-fi{display:flex;gap:6px;align-items:baseline;padding:3px 10px;cursor:pointer;white-space:nowrap}
-.dv-fi:hover{background:rgba(95,233,255,.08)}
-.dv-st{font-weight:700;width:1ch;flex:none}
-.dv-st.A{color:#4ade80}.dv-st.M{color:#fbbf24}.dv-st.D{color:#f87171}.dv-st.R{color:#60a5fa}.dv-st.B{color:var(--muted,#6f9fb0)}
-.dv-fp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.dv-dir{color:var(--muted,#6f9fb0)}
-.dv-cnt{flex:none;font-size:11px;color:var(--muted,#6f9fb0)}
+.dv-list{width:220px;flex:none;overflow:auto;border-right:1px solid var(--sep);padding:4px}
+.dv-fi{display:flex;gap:8px;align-items:center;min-height:24px;padding:2px 8px;border-radius:6px;color:var(--text-2);white-space:nowrap;cursor:default}
+.dv-fi:hover{background:var(--hover);color:var(--text)}
+.dv-st{font-family:var(--mono);font-size:11px;width:1ch;flex:none;color:var(--text-2)}
+.dv-st.A{color:var(--green)}.dv-st.D{color:var(--red)}.dv-st.M{color:var(--orange)}
+.dv-fp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono);font-size:12px}
+.dv-dir{color:var(--text-2)}
+.dv-cnt{flex:none;font-family:var(--mono);font-size:11px;color:var(--text-2)}
 .dv-body{flex:1;min-width:0;overflow:auto}
-.dv-empty{margin:auto;color:var(--muted,#6f9fb0);padding:40px;text-align:center}
-.dv-file{border-bottom:1px solid var(--line,rgba(95,233,255,.22))}
-.dv-fh{position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:baseline;padding:5px 12px;background:var(--bg,#05080c);border-bottom:1px solid var(--line,rgba(95,233,255,.22));cursor:pointer}
-.dv-fh .car{color:var(--muted,#6f9fb0);width:1ch}
-.dv-code{overflow-x:auto}
+.dv-empty{margin:auto;color:var(--text-2);padding:40px;text-align:center}
+.dv-file{border-bottom:1px solid var(--sep)}
+.dv-fh{position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:center;min-height:28px;padding:0 12px;background:var(--bg);border-bottom:1px solid var(--sep);color:var(--text-2);cursor:default}
+.dv-fh .car{width:1ch;font-size:11px}
+.dv-code{overflow-x:auto;font:400 12px/18px var(--mono)}
 .dv-r{display:flex;min-width:max-content}
-.dv-n{flex:none;width:5ch;padding:0 6px;text-align:right;color:var(--muted,#6f9fb0);opacity:.7;user-select:none}
+.dv-n{flex:none;width:5ch;padding:0 8px 0 0;text-align:right;color:var(--text-3);user-select:none}
 .dv-t{white-space:pre;padding:0 8px;flex:1}
-.dv-r.add,.dv-h.add{background:rgba(74,222,128,.13)}
-.dv-r.del,.dv-h.del{background:rgba(248,113,113,.14)}
-.dv-r.hunk,.dv-r.meta{color:var(--muted,#6f9fb0);background:rgba(95,233,255,.06)}
-.dv-r.meta{font-style:italic}
+.dv-r.add,.dv-h.add{background:color-mix(in srgb,var(--green) 12%,transparent)}
+.dv-r.del,.dv-h.del{background:color-mix(in srgb,var(--red) 12%,transparent)}
+.dv-r.hunk,.dv-r.meta{color:var(--text-2);background:var(--surface)}
 .dv-sr{display:flex;min-width:max-content}
 .dv-h{display:flex;flex:1 1 50%;min-width:50%}
-.dv-h+.dv-h{border-left:1px solid var(--line,rgba(95,233,255,.22))}
-.dv-h.pad{background:rgba(95,233,255,.03)}
-.dv-more{display:block;margin:10px 12px;background:none;border:1px solid var(--line,rgba(95,233,255,.22));color:var(--text,#d6f6ff);font:inherit;padding:3px 12px;border-radius:5px;cursor:pointer}
-.dv-note{padding:10px 12px;color:#fbbf24}
+.dv-h+.dv-h{border-left:1px solid var(--sep)}
+.dv-h.pad{background:var(--surface)}
+.dv-more{display:block;margin:8px 12px;height:24px;padding:0 10px;border:0;border-radius:6px;background:var(--control);color:var(--text);font:500 12px var(--font)}
+.dv-more:hover{background:var(--control-hover)}
+.dv-note{padding:8px 12px;color:var(--orange)}
 @media (max-width:640px){.dv-list{display:none}}
 `;
 
@@ -111,6 +113,7 @@ function splitRows(lines: DiffLine[]): string {
 export class DiffView {
   private root: HTMLElement;
   private titleEl: HTMLElement;
+  private subEl: HTMLElement;
   private sumEl: HTMLElement;
   private listEl: HTMLElement;
   private bodyEl: HTMLElement;
@@ -132,10 +135,11 @@ export class DiffView {
     this.root = document.createElement('div');
     this.root.className = 'dv';
     this.root.innerHTML =
-      '<div class="dv-head"><span class="dv-title"></span><span class="dv-sum"></span>' +
+      '<div class="dv-head"><span class="dv-title"></span><span class="dv-sub"></span><span class="dv-sum"></span>' +
       '<span class="dv-toggle"><button type="button" data-m="unified">Unified</button><button type="button" data-m="split">Split</button></span></div>' +
       '<div class="dv-main"><div class="dv-list"></div><div class="dv-body"></div></div>';
     this.titleEl = this.root.querySelector('.dv-title') as HTMLElement;
+    this.subEl = this.root.querySelector('.dv-sub') as HTMLElement;
     this.sumEl = this.root.querySelector('.dv-sum') as HTMLElement;
     this.listEl = this.root.querySelector('.dv-list') as HTMLElement;
     this.bodyEl = this.root.querySelector('.dv-body') as HTMLElement;
@@ -143,6 +147,13 @@ export class DiffView {
     this.btnS = this.root.querySelector('[data-m="split"]') as HTMLButtonElement;
     this.onClick = (e: Event) => this.handleClick(e);
     this.root.addEventListener('click', this.onClick);
+    this.root.addEventListener('keydown', (e) => {
+      const t = e.target as HTMLElement;
+      if ((e.key === 'Enter' || e.key === ' ') && (t.matches('.dv-fi') || t.matches('.dv-fh'))) {
+        e.preventDefault();
+        t.click();
+      }
+    });
     host.appendChild(this.root);
     this.syncToggle();
     this.show(null);
@@ -163,8 +174,9 @@ export class DiffView {
     this.renderBody();
   }
 
-  show(d: { diff: string; stat?: string; files?: string[] } | null, title?: string): void {
+  show(d: { diff: string; stat?: string; files?: string[] } | null, title?: string, sub?: string): void {
     this.titleEl.textContent = title ?? 'Changes';
+    this.subEl.textContent = sub ?? '';
     const parsed = d && d.diff ? parseDiff(d.diff) : { files: [], truncated: false };
     this.files = parsed.files;
     this.truncated = parsed.truncated;
@@ -192,7 +204,7 @@ export class DiffView {
       .map((f, i) => {
         const [dir, base] = splitPath(f.path);
         const L = LETTER[f.status];
-        return `<div class="dv-fi" data-i="${i}" title="${esc(f.path)}"><span class="dv-st ${L}">${L}</span><span class="dv-fp"><span class="dv-dir">${esc(dir)}</span>${esc(base)}</span><span class="dv-cnt"><span class="dv-fa">+${f.adds}</span> <span class="dv-fd">−${f.dels}</span></span></div>`;
+        return `<div class="dv-fi" data-i="${i}" tabindex="0" role="button" title="${esc(f.path)}"><span class="dv-st ${L}">${L}</span><span class="dv-fp"><span class="dv-dir">${esc(dir)}</span>${esc(base)}</span><span class="dv-cnt"><span class="dv-fa">+${f.adds}</span> <span class="dv-fd">−${f.dels}</span></span></div>`;
       })
       .join('');
     this.renderBody();
@@ -220,7 +232,7 @@ export class DiffView {
       body = `<button type="button" class="dv-more" data-more="${i}">Show ${f.lines.length} lines</button>`;
     }
     return (
-      `<section class="dv-file" id="dv-f${i}" data-i="${i}"><div class="dv-fh" data-toggle="${i}"><span class="car">${isOpen ? '▾' : '▸'}</span>` +
+      `<section class="dv-file" id="dv-f${i}" data-i="${i}"><div class="dv-fh" data-toggle="${i}" tabindex="0" role="button" aria-expanded="${isOpen}"><span class="car">${isOpen ? '▾' : '▸'}</span>` +
       `<span class="dv-st ${L}">${L}</span><span class="dv-fp">${name}</span>` +
       `<span class="dv-cnt"><span class="dv-fa">+${f.adds}</span> <span class="dv-fd">−${f.dels}</span></span></div>${body}</section>`
     );

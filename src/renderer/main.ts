@@ -1,8 +1,3 @@
-import '@fontsource/orbitron/500.css';
-import '@fontsource/orbitron/800.css';
-import '@fontsource/rajdhani/500.css';
-import '@fontsource/rajdhani/600.css';
-import '@fontsource/jetbrains-mono/400.css';
 import {
   PROVIDERS,
   providerReady,
@@ -26,6 +21,7 @@ import { openPhoneLink } from './hud/phone';
 import { openSkills } from './hud/skills';
 import { openPort, toolList } from './hud/port';
 import { renderMissionSettings } from './hud/missions';
+import { PORT_TOOL_LABEL } from '../shared/skills';
 import { TimelineModel, type TlNode } from './hud/timeline-model';
 import { TimelineView } from './hud/timeline';
 import { DiffView } from './hud/diffview';
@@ -34,7 +30,56 @@ import { DiffView } from './hud/diffview';
 
 const api = getApi();
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-document.body.classList.add(api.platform === 'darwin' ? 'mac' : api.platform === 'win32' ? 'win' : 'other');
+document.body.classList.add('platform-' + api.platform);
+const isMac = api.platform === 'darwin';
+const runHint = isMac ? '⌘↩' : 'Ctrl+Enter';
+$('btn-send').title = `Run (${runHint})`;
+
+// ---- accent: follow the OS accent colour, keeping text on it readable
+const hexRgb = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
+const rgbHex = (c: number[]) => '#' + c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+const lum = (c: number[]) => {
+  const [r, g, b] = c.map((v) => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a: number[], b: number[]) => {
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+/** Move a colour toward black or white until it reaches `min` contrast against `against`. */
+function tune(c: number[], against: number[], min: number, toward: number): number[] {
+  let out = c;
+  for (let i = 0; i < 40 && contrast(out, against) < min; i++) out = out.map((v) => v + (toward - v) * 0.08);
+  return out;
+}
+let accentHex: string | null = null;
+function applyAccent(hex: string | null = accentHex): void {
+  accentHex = hex;
+  const st = document.documentElement.style;
+  if (!hex) {
+    for (const k of ['--accent', '--accent-fill', '--accent-text']) st.removeProperty(k);
+    return;
+  }
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const c = hexRgb(hex);
+  const bg = dark ? [28, 28, 30] : [255, 255, 255];
+  st.setProperty('--accent', hex);
+  st.setProperty('--accent-fill', rgbHex(tune(c, [255, 255, 255], 4.5, 0)));
+  st.setProperty('--accent-text', rgbHex(tune(c, bg, 4.5, dark ? 255 : 0)));
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyAccent());
+async function syncAccent(): Promise<void> {
+  try {
+    applyAccent(await api.accentColor());
+  } catch {
+    /* keep the default */
+  }
+}
+void syncAccent();
+window.addEventListener('focus', () => void syncAccent());
 
 const sfx = new Sfx();
 const params = new URLSearchParams(location.search);
@@ -119,42 +164,21 @@ function costText(usd: number, billing: ProviderInfo['billing'], digits = 2): st
   return billing === 'plan' ? 'plan' : billing === 'free' ? 'free' : 'billed by provider';
 }
 
-const PROVIDER_COLOR: Record<ProviderId, string> = {
-  anthropic: '#ff9b6b',
-  'claude-plan': '#ff9b6b',
-  openai: '#6dffb3',
-  chatgpt: '#6dffb3',
-  deepseek: '#7aa2ff',
-  local: '#b48cff',
-};
-const MUTED = '#7f95a3';
-const OP_COLOR: Record<ToolOp, string> = {
-  read: '#5fe9ff',
-  write: '#ffb547',
-  exec: '#6dffb3',
-  search: '#b48cff',
-  fetch: '#7aa2ff',
-  spawn: '#ff7ae0',
-  plan: '#9fb3c0',
-  other: '#9fb3c0',
-};
-const OP_ICON: Record<ToolOp, string> = { read: '◇', write: '◆', search: '⌕', exec: '▮', fetch: '◎', plan: '☰', spawn: '✦', other: '•' };
+const provColor = (p: ProviderId) => `var(--prov-${p})`;
+const MUTED = 'var(--text-3)';
+const opColor = (op: ToolOp) => `var(--op-${op === 'other' ? 'plan' : op})`;
 
 function memberColor(name: string): string {
   const m = crewMembers.find((c) => c.name === name);
-  return m ? PROVIDER_COLOR[m.member.provider] : MUTED;
+  return m ? provColor(m.member.provider) : MUTED;
 }
-/** Small coloured chip with a model's short name. */
-function chip(name: string): string {
-  return `<span class="mchip" style="--c:${memberColor(name)}" title="${esc(name)}">${esc(name.split(' · ')[0])}</span>`;
-}
+const shortName = (name: string) => name.split(' · ')[0];
 
 function shortPath(p: string, n = 44): string {
   return p.length > n ? '…' + p.slice(-(n - 1)) : p;
 }
 function setCwdText(p: string): void {
-  $('cwd-text').textContent = shortPath(p);
-  $('chip-folder').title = p + ' — click to change';
+  $('proj-btn').title = shortPath(p, 80) + ' · click to change folder';
 }
 function activeProject() {
   return settings?.projects.find((p) => p.id === settings?.activeProjectId) ?? null;
@@ -165,16 +189,31 @@ function activeProject() {
 const feed = $('feed');
 const MAX_ENTRIES = 700;
 
-function entry(cls: string, html: string, t = Date.now()): HTMLDivElement {
+function entry(cls: string, html: string, t = Date.now(), who?: string): HTMLDivElement {
   const d = document.createElement('div');
   d.className = 'ev ' + cls;
   d.dataset.t = String(t);
+  if (who) d.dataset.who = who;
   d.innerHTML = html;
   return d;
 }
 
+/** Consecutive lines from one model share a small header (dot, name, time). */
+let groupWho: string | null = null;
+const fmtClockTime = (t: number) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
 function addEntry(el: HTMLElement): void {
   const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+  const who = el.dataset.who;
+  if (who && who !== groupWho) {
+    const t = Number(el.dataset.t) || Date.now();
+    const g = document.createElement('div');
+    g.className = 'ev grp';
+    g.dataset.t = String(t);
+    g.innerHTML = `<i class="pdot" style="--c:${memberColor(who)}"></i><span class="gname" title="${esc(who)}">${esc(shortName(who))}</span><time>${esc(fmtClockTime(t))}</time>`;
+    feed.appendChild(g);
+    groupWho = who;
+  } else if (!who && /\b(user|handoff|review|report)\b/.test(el.className)) groupWho = null;
   feed.appendChild(el);
   while (feed.childElementCount > MAX_ENTRIES) feed.firstElementChild?.remove();
   if (nearBottom && mode !== 'replay') feed.scrollTop = feed.scrollHeight;
@@ -213,7 +252,7 @@ function jumpToEntry(t: number): void {
 function renderTodos(todos: TodoItem[]): void {
   const done = todos.filter((t) => t.status === 'completed').length;
   $('todos-wrap').hidden = todos.length === 0;
-  $('todo-count').textContent = todos.length ? `${done}/${todos.length}` : '';
+  $('todo-count').textContent = todos.length ? `${done} of ${todos.length}` : '';
   $('todos').innerHTML = todos
     .map((t) => `<li class="${t.status}"><span class="box"></span><span>${esc(t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content)}</span></li>`)
     .join('');
@@ -223,12 +262,12 @@ function renderTodos(todos: TodoItem[]): void {
 
 type UiState = 'idle' | 'running' | 'waiting' | 'error' | 'done';
 let uiState: UiState = 'idle';
-const STATE_TEXT: Record<UiState, string> = { idle: 'IDLE', running: 'RUNNING', waiting: 'WAITING', error: 'ERROR', done: 'DONE' };
+const STATE_TEXT: Record<UiState, string> = { idle: 'Idle', running: 'Running', waiting: 'Waiting', error: 'Error', done: 'Done' };
 
 function paintStatus(note?: string): void {
   const chipEl = $('status-chip');
-  chipEl.className = 'status-chip ' + uiState;
-  let text = note ? note.toUpperCase().slice(0, 28) : STATE_TEXT[uiState];
+  chipEl.className = 'status ' + uiState;
+  let text = note ? note.slice(0, 28) : STATE_TEXT[uiState];
   if (!note && (uiState === 'running' || uiState === 'waiting')) text += ' · ' + fmtDuration(Date.now() - taskStart);
   $('status-text').textContent = text;
 }
@@ -253,14 +292,16 @@ function projectName(): string {
 }
 function renderTop(): void {
   $('proj-name').textContent = projectName();
-  $('proj-name').parentElement!.hidden = projectName() === '—';
+  $('proj-btn').hidden = projectName() === '—';
   const br = $('proj-branch');
   const name = mission?.branch ?? '';
   br.hidden = !name;
-  br.textContent = name ? '⎇ ' + name : '';
+  br.textContent = name;
   const m = mode === 'demo' ? crewMode : settings?.crewMode ?? crewMode;
-  document.querySelectorAll<HTMLButtonElement>('#mode-seg [data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
-  $<HTMLInputElement>('failover').checked = settings?.failover ?? true;
+  document.querySelectorAll<HTMLButtonElement>('#mode-seg [data-mode]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.mode === m);
+    b.setAttribute('aria-pressed', String(b.dataset.mode === m));
+  });
 }
 
 function updateMeter(): void {
@@ -321,47 +362,41 @@ function renderCrew(): void {
   const list = $('crew');
   const shown = crewMembers.filter((c) => c.member.enabled);
   if (!shown.length) {
-    list.innerHTML = '<li class="empty">No models yet — add some in settings.</li>';
+    list.innerHTML = '<li class="empty">No models yet. Add some in Settings.</li>';
     return;
   }
   const lead = leadStatus();
   list.innerHTML = shown
     .map((c) => {
-      const state = c.state === 'working' ? 'working' : c.state === 'idle' ? 'idle' : 'out';
-      const text = c.ready ? usageText(c.member.provider, c.usage) : 'not set up';
-      const star = c.role === 'advisor' && crewMode !== 'routed' ? '<span class="star" title="Advisor">★</span>' : '';
-      return `<li class="crew-m ${state}${c === lead && running ? ' lead' : ''}" title="${esc(c.member.skills)}" tabindex="0">
-        <i class="cdot" style="--c:${PROVIDER_COLOR[c.member.provider]}"></i>
-        <div class="cm-main"><div class="cm-name">${star}${esc(c.name)}</div><div class="cm-usage">${esc(text)}</div></div>
-        <span class="cm-state">${state}</span></li>`;
+      const state = c.state === 'working' ? 'working' : c.state === 'idle' ? 'idle' : c.state === 'exhausted' ? 'out' : 'off';
+      const raw = c.ready ? usageText(c.member.provider, c.usage) : 'Not set up';
+      const text = (c.role === 'advisor' && crewMode !== 'routed' ? 'Advisor · ' : '') + raw.replace(/^OUT\b/, 'Out of usage');
+      const stateText = state === 'working' ? 'Working' : state === 'out' ? '' : '';
+      return `<li class="crew-m ${state}${c === lead && running ? ' lead' : ''}" title="${esc(c.name + ' — ' + c.member.skills)}" tabindex="0" role="button">
+        <i class="cdot" style="--c:${provColor(c.member.provider)}"></i>
+        <div class="cm-main"><div class="cm-name">${esc(shortName(c.name))}</div><div class="cm-usage">${esc(text)}</div></div>
+        <span class="cm-state">${stateText}</span></li>`;
     })
     .join('');
   list.querySelectorAll<HTMLElement>('.crew-m').forEach((li) => {
-    li.addEventListener('click', () => {
+    const go = () => {
       showSettings(false);
       document.getElementById('f-crew')?.scrollIntoView({ block: 'start' });
+    };
+    li.addEventListener('click', go);
+    li.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        go();
+      }
     });
   });
   renderTop();
 }
 $('btn-usage').addEventListener('click', () => {
-  $('crew').insertAdjacentHTML('afterbegin', '<li class="empty">Re-checking usage…</li>');
+  $('crew').insertAdjacentHTML('afterbegin', '<li class="empty">Checking usage…</li>');
   void api.refreshUsage();
 });
-
-function renderMissionSettingsPanel(): void {
-  if (!settings) return;
-  renderMissionSettings($('mset'), {
-    api,
-    settings,
-    save: async (patch) => {
-      if (mode === 'demo') return;
-      settings = await api.saveSettings(patch);
-      applySettings();
-    },
-    note: (t) => note(t),
-  });
-}
 
 // ---- projects
 async function resetWorkspace(): Promise<void> {
@@ -450,7 +485,7 @@ function portProjects(): void {
       applySettings();
       note(`Port complete · ${next.projects.length} project${next.projects.length === 1 ? '' : 's'}`);
     }
-    $('empty-port').hidden = true;
+    $('btn-port-2').hidden = true;
     sfx.engage();
   });
 }
@@ -461,14 +496,15 @@ async function offerPort(): Promise<void> {
     const scan = await api.scanForeignProjects();
     const n = scan.projects.filter((p) => !p.inKey).length;
     if (!n || (settings?.projects.length ?? 0) > 0) return;
-    $('empty-port-text').innerHTML = `Found <strong>${n} project${n === 1 ? '' : 's'}</strong> you worked on with ${esc(toolList(scan))}.`;
-    $('empty-port').hidden = false;
+    const names = [...new Set(scan.projects.filter((p) => !p.inKey).flatMap((p) => p.tools.map((t) => PORT_TOOL_LABEL[t.tool])))];
+    $('btn-port-2').textContent = `Import from ${names.slice(0, 2).join(', ')}…`;
+    $('btn-port-2').title = `Found ${n} project${n === 1 ? '' : 's'} you worked on with ${toolList(scan)}`;
+    $('btn-port-2').hidden = false;
   } catch {
     /* scanning is a nicety */
   }
 }
 
-$('btn-port').addEventListener('click', portProjects);
 $('btn-port-2').addEventListener('click', portProjects);
 $('btn-add-project').addEventListener('click', () => void addProject());
 $('btn-add-project-2').addEventListener('click', () => void addProject());
@@ -482,10 +518,8 @@ function setRail(open: boolean): void {
 }
 setRail(lsGet('key.rail') !== '0');
 $('btn-rail').addEventListener('click', () => setRail(document.body.classList.contains('rail-closed')));
-$('mset-wrap').addEventListener('toggle', () => lsSet('key.mset', ($('mset-wrap') as HTMLDetailsElement).open ? '1' : '0'));
-($('mset-wrap') as HTMLDetailsElement).open = lsGet('key.mset') === '1';
 
-// crew mode + failover (top bar)
+// crew mode (top bar)
 document.querySelectorAll<HTMLButtonElement>('#mode-seg [data-mode]').forEach((b) =>
   b.addEventListener('click', async () => {
     if (!settings || mode === 'demo') return;
@@ -493,11 +527,6 @@ document.querySelectorAll<HTMLButtonElement>('#mode-seg [data-mode]').forEach((b
     applySettings();
   }),
 );
-$('failover').addEventListener('change', async (e) => {
-  if (!settings || mode === 'demo') return;
-  settings = await api.saveSettings({ failover: (e.target as HTMLInputElement).checked });
-  applySettings();
-});
 
 // ------------------------------------------------------------------ mission header
 
@@ -514,7 +543,10 @@ $('mission-head').innerHTML = `
   <div class="mh-info" id="mh-info"></div>
   <div class="mh-actions">
     <span id="mh-btns"></span>
-    <select id="replay-pick" class="rp-pick" aria-label="Replay a recorded mission" disabled><option value="">Replay…</option></select>
+    <span class="menu-host">
+      <button class="icon-btn" id="replay-btn" aria-label="Replay a recorded mission" aria-haspopup="menu" title="Replay"><svg><use href="#i-replay" /></svg></button>
+      <div class="pop" id="replay-menu" role="menu" hidden></div>
+    </span>
   </div>`;
 
 function renderMissionHead(): void {
@@ -525,59 +557,70 @@ function renderMissionHead(): void {
   if (!m) {
     const off = settings && !settings.mission.checkpoints;
     if (mode === 'demo') {
-      info.innerHTML = '<span class="mh-title dim">Mission starting…</span>';
+      info.innerHTML = '<div class="mh-line1"><span class="mh-title dim">Mission starting…</span></div>';
       btns.innerHTML = '';
       return;
     }
-    info.innerHTML = `<span class="mh-title dim">No active mission</span><span class="mh-hint">${
-      off ? 'Git checkpoints are off — turn them on in Mission settings.' : 'Send a task to start one. Checkpoints need the folder to be a git repository.'
-    }</span><button class="btn small" data-act="init" title="Make this folder a git repository (with a first commit) so missions can checkpoint">INIT GIT</button>`;
-    btns.innerHTML = '';
+    info.innerHTML = `<div class="mh-line1"><span class="mh-title dim">No active mission</span></div><div class="mh-line2">${
+      off ? 'Git checkpoints are off. Turn them on in Settings.' : 'Send a task to start one. Checkpoints need the folder to be a git repository.'
+    }</div>`;
+    btns.innerHTML = off ? '' : `<button class="btn small" data-act="init" title="Make this folder a git repository (with a first commit) so missions can checkpoint">Initialize Git</button>`;
     return;
   }
   const open = m.status === 'active' || m.status === 'pending' || m.status === 'rejected' || m.status === 'conflict';
   const n = m.checkpoints.length;
   const rv = m.review;
+  const statusCls: Partial<Record<MissionInfo['status'], string>> = { applied: 'ok', rejected: 'bad', conflict: 'bad' };
+  const bits = [
+    m.status !== 'pending' ? `<span class="${statusCls[m.status] ?? ''}">${STATUS_TEXT[m.status]}</span>` : '',
+    `${n} checkpoint${n === 1 ? '' : 's'}`,
+    rv ? `<span class="${rv.approved ? 'ok' : 'bad'}" title="${esc(rv.findings || '')}">${rv.approved ? 'Approved' : 'Changes requested'} by ${esc(shortName(rv.reviewer))}${rv.rounds > 1 ? ` · ${rv.rounds} rounds` : ''}</span>` : '',
+    m.message ? `<span title="${esc(m.message)}">${esc(m.message)}</span>` : '',
+  ].filter(Boolean);
   info.innerHTML = `
-    <span class="mh-title" title="${esc(m.title)}">${esc(m.title || 'Mission')}</span>
-    <span class="mh-status mb-${m.status}">${STATUS_TEXT[m.status]}</span>
-    <span class="branch" title="${esc(m.worktree)}">⎇ ${esc(m.branch)}</span>
-    <span class="mh-n">${n} checkpoint${n === 1 ? '' : 's'}</span>
-    ${rv ? `<span class="mh-review ${rv.approved ? 'ok' : 'bad'}" title="${esc(rv.findings || '')}">${rv.approved ? '✓ approved' : '✕ changes requested'} · ${esc(rv.reviewer.split(' · ')[0])}${rv.rounds > 1 ? ` · ${rv.rounds} rounds` : ''}</span>` : ''}
-    ${m.message ? `<span class="mh-msg" title="${esc(m.message)}">${esc(m.message)}</span>` : ''}`;
+    <div class="mh-line1"><span class="mh-title" title="${esc(m.title)}">${esc(m.title || 'Mission')}</span><span class="branch" title="${esc(m.worktree)}">${esc(m.branch)}</span></div>
+    <div class="mh-line2">${bits.join(' · ')}</div>`;
   const dis = running ? 'disabled' : '';
   btns.innerHTML = open
-    ? `${n ? `<button class="btn small" data-act="undo" ${dis} title="Undo everything this mission did">↺ UNDO ALL</button>` : ''}
-       <button class="btn small danger" data-act="discard" ${dis}>DISCARD</button>
-       <button class="btn small primary" data-act="apply" ${dis}>${m.status === 'rejected' ? 'APPLY ANYWAY' : 'APPLY'}</button>`
+    ? `${n ? `<button class="btn plain" data-act="undo" ${dis} title="Undo everything this mission did">Undo All</button>` : ''}
+       <button class="btn plain danger" data-act="discard" ${dis}>Discard</button>
+       <button class="btn primary" data-act="apply" ${dis}>${m.status === 'rejected' ? 'Apply Anyway' : 'Apply'}</button>`
     : '';
 }
 
-$('mission-head').addEventListener('click', async (ev) => {
-  const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-act]');
-  if (!b || b.disabled) return;
-  if (mode === 'demo') return note('This is a demo mission — there is nothing to apply, discard or undo.');
-  switch (b.dataset.act) {
+async function missionAction(act: string, btn?: HTMLButtonElement): Promise<void> {
+  if (mode === 'demo') return note('This is a demo mission. There is nothing to apply, discard or undo.');
+  if (mode === 'replay') return;
+  if (!mission && act !== 'init') return;
+  switch (act) {
     case 'init': {
-      b.disabled = true;
+      if (btn) btn.disabled = true;
       const r = await api.initGit();
-      b.disabled = false;
+      if (btn) btn.disabled = false;
       note(r.message, !r.ok);
       void loadMission();
       break;
     }
     case 'apply': {
+      if (running) return note('Wait for the crew to finish first.', true);
       const r = await api.applyMission();
       note(r.message, !r.ok);
       break;
     }
     case 'discard':
+      if (running) return note('Stop the current mission first.', true);
       if (confirm('Throw this mission away? Your folder stays as it is.')) await api.discardMission();
       break;
     case 'undo':
       void rollback('start');
       break;
   }
+}
+
+$('mission-head').addEventListener('click', (ev) => {
+  const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-act]');
+  if (!b || b.disabled) return;
+  void missionAction(b.dataset.act!, b);
 });
 
 async function rollback(sha: string): Promise<void> {
@@ -631,7 +674,8 @@ async function doRefreshDiff(): Promise<void> {
 async function showCheckpointDiff(cp: { sha: string; label: string; author: string }): Promise<void> {
   const seq = ++diffSeq;
   $('diff-head').hidden = false;
-  const title = `Checkpoint · ${cp.label} · ${cp.author}`;
+  const title = cp.label;
+  const sub = `Checkpoint${cp.author ? ' · ' + cp.author : ''}`;
   let r: { diff: string } | null;
   if (mode === 'demo') {
     const i = DEMO_DIFFS.findIndex((_, k) => demoSha(k) === cp.sha);
@@ -644,7 +688,7 @@ async function showCheckpointDiff(cp: { sha: string; label: string; author: stri
     }
   }
   if (seq !== diffSeq || selectedCp?.sha !== cp.sha) return;
-  diff.show(r, title);
+  diff.show(r, title, sub);
 }
 
 function backToAll(): void {
@@ -676,7 +720,7 @@ view.onSelect = (n: TlNode | null) => {
 const split = $('split');
 function setRatio(r: number): void {
   r = Math.max(0.25, Math.min(0.78, r));
-  split.style.gridTemplateColumns = `minmax(0, ${r}fr) 7px minmax(0, ${1 - r}fr)`;
+  split.style.gridTemplateColumns = `minmax(0, ${r}fr) 8px minmax(0, ${1 - r}fr)`;
   split.dataset.ratio = String(r);
 }
 {
@@ -731,25 +775,49 @@ const fmtClock = (ms: number) => {
 };
 
 async function refreshReplays(): Promise<void> {
-  const pick = $<HTMLSelectElement>('replay-pick');
+  const btn = $<HTMLButtonElement>('replay-btn');
   try {
     replays = mode === 'demo' ? [] : await api.listReplays();
   } catch {
     replays = [];
   }
-  pick.innerHTML =
-    '<option value="">Replay…</option>' +
-    replays
-      .map((r) => `<option value="${esc(r.id)}">${esc(new Date(r.startedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))} · ${esc(r.title.slice(0, 40))} · ${fmtDuration(r.durationMs)}${r.status === 'ok' ? '' : ` · ${esc(r.status)}`}</option>`)
-      .join('');
-  pick.disabled = replays.length === 0;
-  pick.title = replays.length ? 'Scrub back through a recorded mission on the timeline' : 'No recorded missions in this project yet';
+  btn.disabled = replays.length === 0;
+  btn.title = replays.length ? 'Replay a recorded mission' : 'No recorded missions in this project yet';
+  closeReplayMenu();
 }
-$('replay-pick').addEventListener('change', (e) => {
-  const sel = e.target as HTMLSelectElement;
-  const id = sel.value;
-  sel.value = '';
+
+const replayMenu = $('replay-menu');
+function closeReplayMenu(): void {
+  replayMenu.hidden = true;
+  $('replay-btn').setAttribute('aria-expanded', 'false');
+}
+function openReplayMenu(): void {
+  if (!replays.length || running) return;
+  replayMenu.innerHTML = replays
+    .map((r) => {
+      const when = new Date(r.startedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      return `<button type="button" role="menuitem" data-id="${esc(r.id)}">${esc(r.title.slice(0, 48) || 'Mission')} · ${esc(when)} · ${fmtDuration(r.durationMs)}${r.status === 'ok' ? '' : ` · ${esc(r.status)}`}</button>`;
+    })
+    .join('');
+  replayMenu.hidden = false;
+  $('replay-btn').setAttribute('aria-expanded', 'true');
+  replayMenu.querySelector<HTMLButtonElement>('button')?.focus();
+}
+$('replay-btn').addEventListener('click', () => (replayMenu.hidden ? openReplayMenu() : closeReplayMenu()));
+replayMenu.addEventListener('click', (e) => {
+  const id = (e.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id;
+  closeReplayMenu();
   if (id) void startReplay(id);
+});
+replayMenu.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.stopPropagation();
+    closeReplayMenu();
+    $('replay-btn').focus();
+  }
+});
+document.addEventListener('mousedown', (e) => {
+  if (!replayMenu.hidden && !(e.target as HTMLElement).closest('.menu-host')) closeReplayMenu();
 });
 
 async function startReplay(id: string): Promise<void> {
@@ -781,7 +849,7 @@ async function startReplay(id: string): Promise<void> {
   rp.entries = Array.from(feed.children) as HTMLElement[];
   rp.shown = rp.entries.length;
   $('rp-title').textContent = r.summary.title;
-  $('mh-info').innerHTML = `<span class="mh-title">Replay</span><span class="mh-status mb-active">${esc(r.summary.title.slice(0, 80))}</span><span class="mh-n">${new Date(r.summary.startedAt).toLocaleString()}</span>`;
+  $('mh-info').innerHTML = `<div class="mh-line1"><span class="mh-title">Replay</span></div><div class="mh-line2">${esc(r.summary.title.slice(0, 80))} · ${esc(new Date(r.summary.startedAt).toLocaleString())}</div>`;
   $('mh-btns').innerHTML = '';
   diff.show(null, 'Replay');
   rp.t = rpDuration();
@@ -810,7 +878,7 @@ function playReplay(): void {
   if (rp.t >= rpDuration()) seekReplay(0);
   rp.playing = true;
   rp.last = performance.now();
-  rpBar.querySelector('[data-act="play"]')!.textContent = '❚❚';
+  rpBar.querySelector('[data-act="play"]')!.textContent = 'Pause';
   const tick = (now: number) => {
     if (!rp.playing || mode !== 'replay') return;
     seekReplay(rp.t + (now - rp.last) * rp.speed);
@@ -823,7 +891,7 @@ function playReplay(): void {
 function pauseReplay(): void {
   rp.playing = false;
   const b = rpBar.querySelector('[data-act="play"]');
-  if (b) b.textContent = '▶';
+  if (b) b.textContent = 'Play';
 }
 
 function exitReplay(silent = false): void {
@@ -898,7 +966,7 @@ function handle(e: HudEvent, t = Date.now()): void {
     case 'text': {
       const who = whoOf(e);
       const sub = e.agentId !== ROOT_AGENT;
-      addEntry(entry('say' + (sub ? ' sub' : ''), `<div class="who">${chip(who)}</div><div class="txt">${md(e.text)}</div>`, t));
+      addEntry(entry('say' + (sub ? ' sub' : ''), `<div class="txt">${md(e.text)}</div>`, t, who));
       return;
     }
     case 'tool_start': {
@@ -906,13 +974,21 @@ function handle(e: HudEvent, t = Date.now()): void {
       const summary = inputSummary(e.name, e.input) || e.target.detail || e.target.label;
       const el = entry(
         'tool' + (sub ? ' sub' : ''),
-        `<div class="trow">${chip(whoOf(e))}<span class="ico">${OP_ICON[e.op]}</span><span class="name">${esc(e.name.replace(/^mcp__/, ''))}</span><span class="tgt" title="${esc(summary)}">${esc(
+        `<div class="trow"><span class="ico"></span><span class="name">${esc(e.name.replace(/^mcp__/, ''))}</span><span class="tgt" title="${esc(summary)}">${esc(
           e.target.kind === 'file' && e.name !== 'Bash' ? e.target.key : summary,
         )}</span><span class="st run"></span></div><div class="details"><pre>${esc(JSON.stringify(e.input, null, 2).slice(0, 3000))}</pre></div>`,
         t,
+        whoOf(e),
       );
-      el.style.setProperty('--op', OP_COLOR[e.op]);
+      el.tabIndex = 0;
+      el.style.setProperty('--op', opColor(e.op));
       el.addEventListener('click', () => el.classList.toggle('open'));
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          el.classList.toggle('open');
+        }
+      });
       addEntry(el);
       if (!replaying) sfx.tick();
       tools.set(e.id, { el });
@@ -924,7 +1000,8 @@ function handle(e: HudEvent, t = Date.now()): void {
       tools.delete(e.id);
       const st = tr.el.querySelector('.st')!;
       st.className = 'st ' + (e.isError ? 'err' : 'ok');
-      st.textContent = e.isError ? '✕' : '✓';
+      st.textContent = e.isError ? '✗' : '✓';
+      st.setAttribute('aria-label', e.isError ? 'Failed' : 'Done');
       if (e.summary) tr.el.querySelector('.details')!.insertAdjacentHTML('beforeend', `<pre>${esc(e.summary.slice(0, 3000))}</pre>`);
       if (e.isError && !replaying) sfx.error();
       if (!replaying) refreshDiff();
@@ -949,9 +1026,9 @@ function handle(e: HudEvent, t = Date.now()): void {
       addEntry(
         entry(
           'report' + (e.success ? '' : ' fail'),
-          `<div class="who">${e.success ? 'Mission report' : 'Mission failed'}</div><div class="stats">${fmtDuration(e.durationMs)} · ${e.turns} turns · ${fmtTokens(
+          `<span class="who">${e.success ? 'Mission report' : 'Mission failed'}</span> · <span class="stats">${fmtDuration(e.durationMs)} · ${e.turns} turns · ${fmtTokens(
             e.inputTokens + e.outputTokens,
-          )} tokens${billing === 'api' ? ' · ' + costText(e.costUsd, billing, 3) : billing === 'external' ? '' : billing === 'metered' ? shown : ' · ' + costText(0, billing)}</div>`,
+          )} tokens${billing === 'api' ? ' · ' + costText(e.costUsd, billing, 3) : billing === 'external' ? '' : billing === 'metered' ? shown : ' · ' + costText(0, billing)}</span>`,
           t,
         ),
       );
@@ -990,11 +1067,11 @@ function handle(e: HudEvent, t = Date.now()): void {
       return;
     }
     case 'handoff':
-      addEntry(entry('handoff', `<div class="who">Handoff</div>${esc(e.from)} is ${esc(e.reason)} → <strong>${esc(e.to)}</strong> takes over with the full mission context.`, t));
+      addEntry(entry('handoff', `<span class="who">Handoff</span> · ${esc(e.from)} is ${esc(e.reason)}. ${esc(e.to)} takes over with the full mission context.`, t));
       if (!replaying) sfx.alert();
       return;
     case 'operator':
-      addEntry(entry('user', `<div class="who"><span class="mchip you">YOU</span>${e.source === 'phone' ? '<span class="via">via phone</span>' : ''}</div><div class="txt">${esc(e.text)}</div>`, t));
+      addEntry(entry('user', `<div class="txt">${esc(e.text)}</div>${e.source === 'phone' ? '<span class="via">via phone</span>' : ''}`, t));
       if (e.source === 'phone' && !replaying) sfx.engage();
       return;
     case 'remote':
@@ -1019,10 +1096,10 @@ function handle(e: HudEvent, t = Date.now()): void {
     case 'update': {
       const b = $<HTMLAnchorElement>('btn-update');
       b.href = e.url;
-      b.textContent = `UPDATE · v${e.version}`;
+      b.textContent = `Update to v${e.version}`;
       b.title = `KEY ${e.version} is out — open the download page`;
       b.hidden = false;
-      note(`KEY ${e.version} is available — click UPDATE in the top bar.`);
+      note(`KEY ${e.version} is available — click Update in the top bar.`);
       return;
     }
     case 'mission':
@@ -1037,13 +1114,13 @@ function handle(e: HudEvent, t = Date.now()): void {
       return;
     case 'review': {
       if (e.stage === 'start') {
-        addEntry(entry('handoff', `<div class="who">Cross review${e.round > 1 ? ` · round ${e.round}` : ''}</div><strong>${esc(e.reviewer)}</strong> reviews ${esc(e.author)}’s changes before anything is applied.`, t));
+        addEntry(entry('handoff', `<span class="who">Cross review${e.round > 1 ? ` · round ${e.round}` : ''}</span> · ${esc(e.reviewer)} reviews ${esc(e.author)}’s changes before anything is applied.`, t));
       } else {
         const ok = e.approved === true;
         addEntry(
           entry(
             ok ? 'review ok' : 'review bad',
-            `<div class="who">${ok ? '✓ Review approved' : e.approved === false ? '✕ Changes requested' : 'Review'} <span class="by">· ${esc(e.reviewer)}</span></div><div class="txt">${md((e.findings ?? '').slice(0, 2500) || (ok ? 'No problems found.' : ''))}</div>`,
+            `<span class="who">${ok ? 'Review approved' : e.approved === false ? 'Changes requested' : 'Review'}</span> <span class="by">· ${esc(e.reviewer)}</span><div class="txt">${md((e.findings ?? '').slice(0, 2500) || (ok ? 'No problems found.' : ''))}</div>`,
             t,
           ),
         );
@@ -1052,7 +1129,7 @@ function handle(e: HudEvent, t = Date.now()): void {
       return;
     }
     case 'routed':
-      addEntry(entry('handoff', `<div class="who">⚡ Routed · ${esc(e.category)}</div><strong>${esc(e.member)}</strong> — ${esc(e.reason)}`, t));
+      addEntry(entry('handoff', `<span class="who">Routed · ${esc(e.category)}</span> · ${esc(e.member)}: ${esc(e.reason)}`, t));
       return;
     case 'spend':
       totals.cost = e.amount;
@@ -1089,7 +1166,7 @@ function submit(): void {
   const text = promptEl.value.trim();
   if (!text || running) return;
   if (needsKey()) {
-    note('No crew member is set up yet. Open settings, connect a provider and add a model to your crew.', true);
+    note('No crew member is set up yet. Open Settings, connect a provider and add a model to your crew.', true);
     showSettings(false);
     return;
   }
@@ -1129,23 +1206,24 @@ function stop(): void {
   prompter.cancelAll();
   if (mode === 'demo') demo.stop();
   else void api.stop();
-  note('Abort signal sent.', true);
+  note('Stopping…', true);
 }
 
 $('btn-send').addEventListener('click', submit);
 $('btn-stop').addEventListener('click', stop);
-$('chip-demo').addEventListener('click', startDemo);
-$('chip-new').addEventListener('click', async () => {
-  if (running) return;
+
+async function newTask(): Promise<void> {
+  if (running) return note('Finish or stop the current mission first.', true);
   await api.newSession();
   if (mode === 'replay') exitReplay(true);
   mode = 'live';
   await resetWorkspace();
   setStatus('idle');
-  note('New session — memory cleared.');
+  note('New task. Memory cleared.');
   void loadMission();
-});
-$('chip-folder').addEventListener('click', async () => {
+  promptEl.focus();
+}
+async function chooseFolder(): Promise<void> {
   if (running) return;
   const p = await api.chooseFolder();
   if (!p) return;
@@ -1153,18 +1231,11 @@ $('chip-folder').addEventListener('click', async () => {
   applySettings();
   note('Working folder · ' + p);
   void loadMission();
-});
-$('btn-clear').addEventListener('click', () => (feed.innerHTML = ''));
-$('btn-sound').addEventListener('click', () => {
-  sfx.enabled = !sfx.enabled;
-  $('btn-sound').classList.toggle('on', sfx.enabled);
-  lsSet('key.sfx', sfx.enabled ? '1' : '0');
-});
-$('btn-voice').addEventListener('click', async () => {
-  if (!settings) return;
-  settings = await api.saveSettings({ voice: !settings.voice });
-  applySettings();
-  if (settings.voice) speak('Voice online.');
+}
+$('proj-btn').addEventListener('click', () => void chooseFolder());
+$('btn-clear').addEventListener('click', () => {
+  feed.innerHTML = '';
+  groupWho = null;
 });
 $('btn-settings').addEventListener('click', () => showSettings(false));
 
@@ -1174,8 +1245,9 @@ let phoneOn = false;
 function renderPhoneButton(): void {
   const b = $('btn-phone');
   b.classList.toggle('on', phoneOn);
-  b.textContent = phoneClients ? `PHONE · ${phoneClients}` : 'PHONE';
-  b.title = phoneOn ? `Phone Link on · ${phoneClients} phone${phoneClients === 1 ? '' : 's'} connected` : 'Control KEY from your phone';
+  $('phone-n').textContent = phoneClients ? String(phoneClients) : '';
+  b.title = phoneOn ? `Phone Link is on · ${phoneClients} phone${phoneClients === 1 ? '' : 's'} connected` : 'Phone Link';
+  b.setAttribute('aria-label', b.title);
 }
 $('btn-phone').addEventListener('click', () =>
   openPhoneLink(api, (info) => {
@@ -1206,7 +1278,7 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'Escape') {
     if (mode === 'replay') exitReplay();
     else stop();
-  } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+  } else if ((e.metaKey || e.ctrlKey) && e.key === ',' && api.platform === 'browser') {
     e.preventDefault();
     showSettings(false);
   } else if (!typing && e.key === '/') {
@@ -1218,7 +1290,6 @@ document.addEventListener('keydown', (e) => {
 function applySettings(): void {
   if (!settings) return;
   setCwdText(settings.cwd);
-  $('btn-voice').classList.toggle('on', settings.voice);
   if (mode === 'live') crewMode = settings.crewMode;
   // Without the desktop app there are no crew events: seat the crew from settings.
   if (api.platform === 'browser' && mode === 'live') {
@@ -1235,7 +1306,6 @@ function applySettings(): void {
   renderProjects();
   renderTop();
   renderMissionHead();
-  renderMissionSettingsPanel();
   updateMeter();
 }
 
@@ -1250,6 +1320,28 @@ function showSettings(welcome: boolean): void {
       if (folderChanged) void loadMission();
     },
     onDemo: welcome || needsKey() ? startDemo : undefined,
+    sound: {
+      get: () => sfx.enabled,
+      set: (v) => {
+        sfx.enabled = v;
+        lsSet('key.sfx', v ? '1' : '0');
+      },
+    },
+    renderMission: (el) => {
+      const draw = () =>
+        renderMissionSettings(el, {
+          api,
+          settings: settings!,
+          save: async (patch) => {
+            if (mode === 'demo') return;
+            settings = await api.saveSettings(patch);
+            applySettings();
+            draw();
+          },
+          note: (t) => note(t),
+        });
+      draw();
+    },
   });
 }
 
@@ -1257,7 +1349,6 @@ function showSettings(welcome: boolean): void {
 
 async function boot(): Promise<void> {
   sfx.enabled = lsGet('key.sfx') !== '0';
-  $('btn-sound').classList.toggle('on', sfx.enabled);
   settings = await api.getSettings();
   applySettings();
   await loadMission();
@@ -1277,5 +1368,46 @@ async function boot(): Promise<void> {
   else if (needsKey()) showSettings(true);
   else promptEl.focus();
 }
+
+// ------------------------------------------------------------------ application menu
+
+function focusPane(id: string): void {
+  if (id === 'tl-wrap') ($('tl-host').querySelector('.tl-scroll') as HTMLElement | null)?.focus();
+  else $(id).focus();
+}
+
+api.onMenu((cmd) => {
+  if (modalOpen() && cmd !== 'stop') return;
+  switch (cmd) {
+    case 'settings':
+      return showSettings(false);
+    case 'new-task':
+      return void newTask();
+    case 'add-project':
+      return void addProject();
+    case 'import-projects':
+      return portProjects();
+    case 'toggle-sidebar':
+      return setRail(document.body.classList.contains('rail-closed'));
+    case 'focus-timeline':
+      return focusPane('tl-wrap');
+    case 'focus-diff':
+      return focusPane('pane-diff');
+    case 'focus-transcript':
+      return focusPane('pane-tr');
+    case 'run':
+      return submit();
+    case 'stop':
+      return stop();
+    case 'apply':
+    case 'discard':
+    case 'undo':
+      return void missionAction(cmd === 'undo' ? 'undo' : cmd);
+    case 'replay':
+      return openReplayMenu();
+    case 'demo':
+      return startDemo();
+  }
+});
 
 void boot();

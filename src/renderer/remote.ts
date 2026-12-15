@@ -336,7 +336,11 @@ function connect(): void {
   es?.close();
   es = new EventSource(`/api/events?k=${encodeURIComponent(token)}`);
   $('r-conn').textContent = 'Connecting…';
-  es.addEventListener('open', () => ($('r-conn').textContent = 'Connected'));
+  es.addEventListener('open', () => {
+    $('r-conn').textContent = 'Connected';
+    // The header shows the mission, not the link: stop it repeating "Connecting" once the footer says Connected.
+    if ($('r-status-text').textContent === 'Connecting') setStatus(running ? 'running' : 'idle');
+  });
   es.addEventListener('snapshot', (m) => {
     const snap = JSON.parse((m as MessageEvent).data) as { events: HudEvent[]; crew: HudEvent | null; mission?: HudEvent | null; pending: HudEvent[]; state: RemoteState };
     feed.innerHTML = '';

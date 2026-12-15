@@ -49,6 +49,12 @@ const api: KeyApi = {
     ipcRenderer.on('key:event', listener);
     return () => ipcRenderer.removeListener('key:event', listener);
   },
+  accentColor: () => ipcRenderer.invoke('key:accentColor'),
+  onMenu: (cb: (command: string) => void) => {
+    const listener = (_e: IpcRendererEvent, command: string) => cb(command);
+    ipcRenderer.on('key:menu', listener);
+    return () => ipcRenderer.removeListener('key:menu', listener);
+  },
   platform: process.platform,
 };
 

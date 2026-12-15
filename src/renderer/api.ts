@@ -72,7 +72,7 @@ export function getApi(): KeyApi {
     },
     chooseFolder: async () => null,
     runTask: async () => {
-      for (const l of listeners) l({ kind: 'error', message: 'Running real tasks needs the desktop app. Use DEMO to preview the HUD.' });
+      for (const l of listeners) l({ kind: 'error', message: 'Running real tasks needs the desktop app. Watch the demo to preview it.' });
     },
     stop: async () => {},
     newSession: async () => {},
@@ -126,6 +126,8 @@ export function getApi(): KeyApi {
       skills: DEMO_SKILLS.filter((x) => x.source !== 'key'),
     }),
     portProjects: async () => ({ added: 0, skipped: 0, skills: 0, history: 0, errors: ['Porting projects needs the desktop app.'] }),
+    accentColor: async () => null,
+    onMenu: () => () => {},
     onEvent: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);
