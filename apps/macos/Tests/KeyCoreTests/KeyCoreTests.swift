@@ -249,7 +249,7 @@ final class SidecarIntegrationTests: XCTestCase {
             }
             if case .result = e { break }
         }
-        XCTAssertEqual(state.stats.toolCalls, 24)
+        XCTAssertEqual(state.stats.toolCalls, 26) // the demo script now includes a cross review and checkpoints
         XCTAssertTrue(state.feed.contains { if case .report(true, _) = $0.kind { return true }; return false })
         await client.shutdown()
         try? FileManager.default.removeItem(at: data)
